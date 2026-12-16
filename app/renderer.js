@@ -84,7 +84,7 @@ const toolLabels={
 };
 function renderTools(){
  const area=$('toolCards');area.replaceChildren();
- for(const t of state.tools){const label=toolLabels[t.name]||['⊞',t.name,t.description];const card=el('div','tool-card');card.append(el('div','tool-icon',label[0]),el('h3','',label[1]),el('p','',label[2]),el('code','',t.name));area.append(card);}
+ for(const t of state.tools){const label=toolLabels[t.name]||['⊞',t.name,t.description];const card=el('div','tool-card');card.append(el('div','tool-icon',label[0]),el('h3','',label[1]),el('p','',label[2]),el('code','',t.name));const launch=el('button','outline tool-launch','Ouvrir dans l’atelier →');launch.onclick=()=>{if(state.run)return toast('Une tâche est active.',true);selectView('chat');$('prompt').value='Utilise l’outil '+t.name+' de VibeForge. '+label[2]+' ';$('prompt').focus();};card.append(launch);area.append(card);}
 }
 function renderBridge(){
  const b=state.bridge||{},connected=b.connected===true,writes=connected&&b.writeEnabled;
