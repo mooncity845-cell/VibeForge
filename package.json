@@ -1,0 +1,30 @@
+{
+  "name": "vibeforge",
+  "version": "0.1.0",
+  "description": "Un atelier IA local pour Roblox Studio",
+  "author": "VibeForge",
+  "private": true,
+  "main": "app/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/*.test.cjs",
+    "build:win": "electron-builder --win --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "44.13.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.vibeforge.desktop",
+    "productName": "VibeForge",
+    "directories": { "output": "dist" },
+    "files": ["app/**/*", "core/**/*", "package.json"],
+    "extraResources": [
+      { "from": "core", "to": "core" },
+      { "from": "studio", "to": "studio" }
+    ],
+    "win": { "target": ["nsis", "portable"], "artifactName": "VibeForge-${version}-${arch}.${ext}" },
+    "nsis": { "artifactName": "VibeForge-Setup-${version}-${arch}.exe", "oneClick": false, "allowToChangeInstallationDirectory": true },
+    "portable": { "artifactName": "VibeForge-Portable-${version}-${arch}.exe" }
+  }
+}

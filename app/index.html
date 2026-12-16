@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>VibeForge</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="splash"><div class="forge-mark splash-mark"><i></i><i></i><i></i></div><strong>VibeForge<span>.</span></strong><div class="loader"><i></i></div><p>Préparation de votre atelier</p></div>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand"><div class="forge-mark"><i></i><i></i><i></i></div><span>VibeForge<span>.</span></span><small id="version"></small></div>
+      <button id="newChat" class="new-chat"><span class="plus">+</span> Nouvelle conversation <span class="shortcut">Ctrl N</span></button>
+      <div class="section-label">ESPACE DE TRAVAIL</div>
+      <button class="project" id="project"><span class="folder-icon">▱</span><span class="project-info"><b id="projectName">Choisir un projet</b><small id="projectHint">Dossier local</small></span><span class="chevron">›</span></button>
+      <nav><button data-view="chat" class="nav active"><span>◫</span> Atelier IA</button><button data-view="assistants" class="nav"><span>◈</span> Assistants</button><button data-view="studio" class="nav"><span>◇</span> Roblox Studio <i id="navStudioDot" class="dot"></i></button><button data-view="tools" class="nav"><span>⊞</span> Outils créatifs</button></nav>
+      <div class="section-label history-label">CONVERSATIONS <span id="chatCount">0</span></div>
+      <div id="history" class="history"></div>
+      <div class="sidebar-bottom"><span class="local-icon">●</span><div><b>Exécution locale</b><small>Vos comptes, vos projets</small></div><button id="help" class="icon-btn" title="Informations sur VibeForge">?</button></div>
+    </aside>
+    <main>
+      <header class="topbar"><div class="crumb"><span id="crumb">Atelier IA</span><span class="crumb-divider">/</span><span id="crumbProject">Aucun projet</span></div><div class="top-actions"><button class="status-button" id="studioStatus"><i class="dot"></i><span>Studio hors ligne</span></button><button class="icon-btn" id="toggleInspector" title="Afficher ou masquer l’activité">◧</button></div></header>
+      <section id="chatView" class="view chat-view">
+        <div id="conversation" class="conversation">
+          <div id="welcome" class="welcome">
+            <div class="hero-icon"><div class="forge-mark"><i></i><i></i><i></i></div></div>
+            <div class="welcome-kicker"><span></span> VOTRE ATELIER DE CRÉATION</div>
+            <h1>Une idée.<br><em>Un monde à créer.</em></h1>
+            <p>Décrivez ce que vous imaginez. Votre assistant utilise les outils VibeForge pour construire dans Roblox Studio.</p>
+            <div class="suggestions">
+              <button data-prompt="Construis un commissariat moderne avec une façade vitrée, un auvent et une entrée praticable. Utilise les outils VibeForge dans Roblox Studio."><span class="suggest-icon mint">▥</span><b>Construire un bâtiment</b><small>Architecture et modèles 3D</small><span class="suggest-arrow">↗</span></button>
+              <button data-prompt="Crée une route urbaine avec des trottoirs et des marquages, puis génère un bâtiment tropical à proximité."><span class="suggest-icon blue">▧</span><b>Imaginer une carte</b><small>Décors et environnements</small><span class="suggest-arrow">↗</span></button>
+              <button data-prompt="Crée un brouillon de KeyframeSequence de salutation pour un rig R15. Explique comment le tester et le publier."><span class="suggest-icon violet">↝</span><b>Créer une animation</b><small>Poses et mouvements</small><span class="suggest-arrow">↗</span></button>
+              <button data-prompt="Inspecte la scène Roblox Studio, trouve les problèmes dans les éléments générés par VibeForge et explique les améliorations."><span class="suggest-icon gold">✓</span><b>Vérifier mon jeu</b><small>Audit et correction</small><span class="suggest-arrow">↗</span></button>
+            </div>
+          </div>
+          <div id="messages" class="messages"></div>
+        </div>
+        <div class="composer-area">
+          <div id="runStatus" class="run-status" aria-live="polite"></div>
+          <div class="composer">
+            <textarea id="prompt" rows="3" placeholder="Qu'est-ce qu'on crée aujourd'hui ?" aria-label="Message à votre assistant"></textarea>
+            <div class="composer-bottom"><div class="composer-controls"><label class="select-wrap"><span class="provider-symbol">◈</span><select id="provider" aria-label="Assistant IA"></select></label><button id="modelBtn" class="subtle" title="Modèle facultatif">Modèle par défaut <span>⌄</span></button></div><div class="send-side"><button id="stop" class="stop" hidden>■ Arrêter</button><button id="send" class="send" title="Envoyer le message" aria-label="Envoyer">↑</button></div></div>
+          </div>
+          <div class="composer-foot"><span>Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne</span><span id="providerStatus">CLI local</span></div>
+        </div>
+      </section>
+      <section id="assistantsView" class="view page" hidden>
+        <div class="page-head"><div class="page-glyph">◈</div><div><h1>Vos assistants</h1><p>Connectez les outils installés sur votre ordinateur.</p></div><button class="outline" id="refreshProviders">↻ Détecter</button></div>
+        <div id="providerCards" class="provider-cards"></div><div class="info-note">VibeForge réutilise la session authentifiée du CLI lorsqu'elle est prise en charge. La détection d'un exécutable ne confirme ni la connexion au compte ni l'abonnement. Connectez-vous d'abord dans le CLI officiel.</div>
+      </section>
+      <section id="studioView" class="view page" hidden>
+        <div class="page-head"><div class="page-glyph">◇</div><div><h1>Roblox Studio</h1><p>Un pont local pour créer directement dans votre scène.</p></div></div>
+        <div class="studio-panel"><div class="studio-header"><div class="studio-avatar">◇</div><div><h2 id="studioHeadline">En attente de connexion</h2><p id="studioDetail">Le plugin Studio n'est pas encore jumelé.</p></div><span id="studioBadge" class="status-pill">Hors ligne</span></div><div class="steps"><div class="step"><span>1</span><div><b>Installer le plugin</b><p>Enregistrez le fichier dans le dossier Plugins de Roblox et redémarrez Studio.</p><button class="primary" id="installPlugin">Installer VibeForge.rbxmx</button></div></div><div class="step"><span>2</span><div><b>Jumeler Roblox Studio</b><p>Ouvrez l'onglet Plugins, cliquez sur VibeForge puis collez le port et le code.</p><div class="pairing"><label>Port</label><div><code id="port">—</code><button id="copyPort" class="outline">Copier</button></div><label>Code de jumelage</label><div><code id="token">—</code><button id="copyToken" class="outline">Copier</button></div></div></div></div><div class="step"><span>3</span><div><b>Autoriser les outils</b><p>Activez les modifications dans le plugin Studio si vous souhaitez créer. Codex, Claude et OpenCode reçoivent le MCP à chaque conversation. Grok et Antigravity nécessitent la configuration du projet dans Assistants.</p></div></div></div></div>
+        <div id="studioNotice" class="info-note" aria-live="polite"></div>
+      </section>
+      <section id="toolsView" class="view page" hidden>
+        <div class="page-head"><div class="page-glyph">⊞</div><div><h1>Outils créatifs</h1><p>Les assistants choisissent automatiquement les outils MCP disponibles.</p></div></div><div id="toolCards" class="tool-cards"></div><div class="info-note">Les objets natifs Roblox restent modifiables. Les animations sont des brouillons de KeyframeSequence. Les sons utilisent des IDs d'assets existants et les scripts sont à relire avant activation.</div>
+      </section>
+    </main>
+    <aside class="inspector" id="inspector">
+      <div class="inspector-title"><b>Activité</b><span id="activityCount">0</span></div>
+      <div class="connection-card"><div class="connection-title"><span class="tiny-mark">◇</span><b>Roblox Studio</b></div><div class="connection-line"><span>Connexion</span><strong id="inspectorState">Hors ligne</strong></div><div class="connection-line"><span>Modifications</span><strong id="inspectorWrites">Bloquées</strong></div><button id="connectStudio" class="outline full">Configurer Studio <span>›</span></button></div>
+      <div class="section-label activity-label">DERNIÈRES ACTIONS</div>
+      <div class="activity" id="activity"><div class="empty-activity"><span>⌁</span><p>Aucune action pour le moment.</p><small>Les appels aux outils et la progression apparaissent ici.</small></div></div>
+      <div class="inspector-foot"><span class="dot"></span> Aucun accès distant au pont Studio</div>
+    </aside>
+  </div>
+  <dialog id="modal"><div class="modal-head"><h2 id="modalTitle"></h2><button class="icon-btn" id="closeModal">×</button></div><div id="modalBody"></div></dialog>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="renderer.js"></script>
+</body>
+</html>
