@@ -13,7 +13,8 @@ const asset=(dir,file)=>path.join(app.isPackaged?process.resourcesPath:path.join
 const send=data=>{if(window&&!window.isDestroyed())window.webContents.send('vf:event',data);};
 async function persist(){await fsp.mkdir(path.dirname(configFile),{recursive:true});await fsp.writeFile(configFile,JSON.stringify(config,null,2),{mode:0o600});}
 function register(name,fn){ipcMain.handle('vf:'+name,async(evt,...args)=>{
- if(!window||evt.sender!==window.webContents||evt.senderFrame!==window.webContents.mainFrame)throw Error('Accès refusé.');
+ const mainFrame=window?.webContents.mainFrame;
+ if(!mainFrame||evt.sender!==window.webContents||evt.senderFrame?.processId!==mainFrame.processId||evt.senderFrame?.routingId!==mainFrame.routingId)throw Error('Accès refusé.');
  return fn(...args);
 });}
 function checkedProvider(id){const p=providers.find(x=>x.id===id);if(!p)throw Error('Assistant inconnu');return p;}
@@ -74,6 +75,7 @@ function setupHandlers(){
  });
  register('stop',()=>{active?.stop();return {requested:!!active};});
 }
+if(process.env.VIBEFORGE_UI_SMOKE==='1'){app.setPath('userData',path.join(app.getPath('temp'),'vibeforge-ui-smoke-'+process.pid));}
 if(!app.requestSingleInstanceLock()){app.quit();}
 else app.whenReady().then(async()=>{
  configFile=path.join(app.getPath('userData'),'config.json');
@@ -86,6 +88,22 @@ else app.whenReady().then(async()=>{
  window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
  window.webContents.on('will-navigate',e=>e.preventDefault());
  setupHandlers();await window.loadFile(path.join(__dirname,'index.html'));
+ if(process.env.VIBEFORGE_UI_SMOKE==='1'){
+  try {
+   await new Promise(resolve=>setTimeout(resolve,1400));
+   const check=await window.webContents.executeJavaScript("({providers:document.querySelector('#provider').options.length,tools:document.querySelectorAll('.tool-card').length,visible:document.querySelector('#splash').hidden,port:document.querySelector('#port').textContent})");
+   if(check.providers!==5||check.tools!==10||!check.visible||!Number.isInteger(Number(check.port))||Number(check.port)<1024)throw Error('Interface non initialisée : '+JSON.stringify(check));
+   const out=path.join(process.cwd(),'ui-preview');await fsp.mkdir(out,{recursive:true});
+   await fsp.writeFile(path.join(out,'welcome.png'),(await window.webContents.capturePage()).toPNG());
+   await window.webContents.executeJavaScript("document.querySelector('[data-view=studio]').click(); document.querySelector('#token').textContent='Code de jumelage masqué pour la capture'");
+   await new Promise(resolve=>setTimeout(resolve,120));
+   await fsp.writeFile(path.join(out,'studio.png'),(await window.webContents.capturePage()).toPNG());
+   await window.webContents.executeJavaScript("document.querySelector('[data-view=assistants]').click()");
+   await new Promise(resolve=>setTimeout(resolve,120));
+   await fsp.writeFile(path.join(out,'assistants.png'),(await window.webContents.capturePage()).toPNG());
+   console.log('VibeForge UI smoke passed:',check);app.quit();
+  } catch(e){console.error('VibeForge UI smoke failed:',e);app.exit(1);}
+ }
 }).catch(e=>{dialog.showErrorBox('VibeForge — démarrage impossible',e.message);app.quit();});
 app.on('second-instance',()=>{if(window){if(window.isMinimized())window.restore();window.focus();}});
 app.on('window-all-closed',()=>app.quit());
