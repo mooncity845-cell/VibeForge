@@ -56,13 +56,39 @@ impl Scene {
                 };
                 uv.extend([u / 3., v / 3.]);
             }
+            // Preserve hard edges, UV seams and colour boundaries. A vertex may
+            // be reused only when every attribute has the same float bits.
+            let mut ids = std::collections::HashMap::<[u32; 9], u32>::new();
+            let vertices = m.p.len() / 3;
+            let mut unique = Vec::new();
+            let mut indices = Vec::with_capacity(vertices);
+            for j in 0..vertices {
+                let key = std::array::from_fn(|k| {
+                    [&m.p, &m.normal, &m.color][k / 3][j * 3 + k % 3].to_bits()
+                });
+                let index = ids.entry(key).or_insert_with(|| {
+                    let id = unique.len() as u32;
+                    unique.push(j);
+                    id
+                });
+                indices.push(*index);
+            }
+            // Avoid the reserved primitive-restart index. Keep a plain stream
+            // when indices and the two extra JSON entries would cost more.
+            let short = unique.len() <= 65535;
+            let indexed =
+                (vertices - unique.len()) * 44 > vertices * (if short { 2 } else { 4 }) + 256;
             let base = access.len();
-            let count = m.p.len() / 3;
-            triangles += count / 3;
+            let count = if indexed { unique.len() } else { vertices };
+            triangles += vertices / 3;
             for (k, values) in [&m.p, &m.normal, &m.color, &uv].iter().enumerate() {
                 let offset = buffers.len();
-                for x in values.iter() {
-                    buffers.extend(x.to_le_bytes());
+                let stride = if k == 3 { 2 } else { 3 };
+                for j in 0..count {
+                    let start = if indexed { unique[j] } else { j } * stride;
+                    for x in &values[start..start + stride] {
+                        buffers.extend(x.to_le_bytes());
+                    }
                 }
                 let mut acc = json!({"bufferView":views.len(),"componentType":5126,"count":count,"type":if k==3{"VEC2"}else{"VEC3"}});
                 if k == 0 {
@@ -72,7 +98,24 @@ impl Scene {
                 views.push(json!({"buffer":0,"target":34962,"byteOffset":offset,"byteLength":buffers.len()-offset}));
                 access.push(acc)
             }
-            primitives.push(json!({"attributes":{"POSITION":base,"NORMAL":base+1,"COLOR_0":base+2,"TEXCOORD_0":base+3},"material":idx}));
+            let mut primitive = json!({"attributes":{"POSITION":base,"NORMAL":base+1,"COLOR_0":base+2,"TEXCOORD_0":base+3},"material":idx});
+            if indexed {
+                let offset = buffers.len();
+                for id in indices {
+                    if short {
+                        buffers.extend((id as u16).to_le_bytes())
+                    } else {
+                        buffers.extend(id.to_le_bytes())
+                    }
+                }
+                primitive["indices"] = json!(access.len());
+                access.push(json!({"bufferView":views.len(),"componentType":if short{5123}else{5125},"count":vertices,"type":"SCALAR"}));
+                views.push(json!({"buffer":0,"target":34963,"byteOffset":offset,"byteLength":buffers.len()-offset}));
+                while buffers.len() % 4 != 0 {
+                    buffers.push(0)
+                }
+            }
+            primitives.push(primitive);
         }
         if triangles == 0 || triangles > 60000 {
             return Err("Budget de géométrie hors limites".into());
@@ -593,4 +636,31 @@ pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
     meta["seed"] = json!(seed);
     meta["resolution"] = json!(r);
     Ok((b, meta))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn indexed_glb_preserves_triangle_count_and_alignment() {
+        let (glb, meta) = terrain(&json!({"resolution":80})).unwrap();
+        let json_len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let doc: Value = serde_json::from_slice(&glb[20..20 + json_len]).unwrap();
+        let mut count = 0;
+        for prim in doc["meshes"][0]["primitives"].as_array().unwrap() {
+            let key = if prim["indices"].is_number() {
+                &prim["indices"]
+            } else {
+                &prim["attributes"]["POSITION"]
+            };
+            count += doc["accessors"][key.as_u64().unwrap() as usize]["count"]
+                .as_u64()
+                .unwrap();
+        }
+        for view in doc["bufferViews"].as_array().unwrap() {
+            assert_eq!(view["byteOffset"].as_u64().unwrap() % 4, 0)
+        }
+        assert_eq!(count, meta["triangles"].as_u64().unwrap() * 3);
+        assert!(glb.len() < (count as usize) * 33);
+    }
 }
