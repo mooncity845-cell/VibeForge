@@ -759,7 +759,10 @@ function search() {
     );
   };
   query.onkeydown = (e) => {
-    if (e.key === "Enter") $("#results button")?.click();
+    if (e.key !== "Enter" || e.isComposing) return;
+    // Closing a dialog restores focus before the browser handles Enter.
+    e.preventDefault();
+    if (!e.repeat) $("#results button")?.click();
   };
   query.oninput();
   query.focus();
@@ -1101,7 +1104,17 @@ async function boot() {
         clis.length === 6 &&
         all(".checklist>div").length === 4 &&
         all(".switch button").length === 2;
-      await invoke("smoke_done", { ready });
+      await go("home");
+      search();
+      const enter = new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+      });
+      $("#query").dispatchEvent(enter);
+      await invoke("smoke_done", {
+        ready: ready && enter.defaultPrevented && !!$("#newProject"),
+      });
       return;
     }
     if (!saved("configured3")) {

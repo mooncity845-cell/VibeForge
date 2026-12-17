@@ -524,12 +524,12 @@ select {
   height: 34px;
   padding: 5px 9px;
   border-radius: 6px;
-  background: #0f141b;
+  background: #1c1915;
   border: 1px solid #423c35;
   outline-offset: 1px;
 }
 label {
-  color: #bcc8d3;
+  color: #e2dbd3;
   display: grid;
   gap: 6px;
   font-size: 12px;
