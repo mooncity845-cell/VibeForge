@@ -182,6 +182,9 @@ fn normal(a: V, b: V, c: V) -> V {
 }
 impl Mesh {
     fn tri(&mut self, a: V, b: V, c: V, color: V) {
+        if a == b || b == c || c == a {
+            return;
+        }
         let n = normal(a, b, c);
         for p in [a, b, c] {
             self.p.extend(p);
@@ -372,7 +375,10 @@ fn mesh(a: &Value, terrain: bool) -> Result<(Vec<u8>, Value)> {
             let mut rings = Vec::new();
             for i in 0..=24 {
                 let a = std::f32::consts::PI * i as f32 / 24.;
-                rings.push((h * (1. - a.cos()) / 2., r * a.sin().abs()));
+                rings.push((
+                    h * (1. - a.cos()) / 2.,
+                    if i == 24 { 0. } else { r * a.sin().abs() },
+                ));
             }
             m.lathe(&rings, 32, c);
         }
@@ -527,18 +533,28 @@ fn animation(a: &Value) -> Result<Value> {
         let f = i as f32 / 12.;
         let p = (f * std::f32::consts::TAU).sin();
         let (arm_l, arm_r, leg_l, leg_r, roll) = match preset {
-            "wave" => (0., -15., 0., 0., 70. + p * 25.),
+            "wave" => (0., -15., 0., 0., -125. - p * 20.),
             "walk" => (p * 32., -p * 32., -p * 30., p * 30., 0.),
             _ => (p * 4., -p * 4., 0., 0., 0.),
         };
-        let poses = vec![
-            json!({"name":names[0],"rotation":[0.,p*2.,0.]}),
+        let mut poses = vec![json!({"name":"HumanoidRootPart","rotation":[0.,0.,0.]})];
+        let base = if rig == "R15" {
+            poses.push(
+                json!({"name":"LowerTorso","parent":"HumanoidRootPart","rotation":[0.,0.,0.]}),
+            );
+            "LowerTorso"
+        } else {
+            "HumanoidRootPart"
+        };
+        let hips = if rig == "R15" { base } else { names[0] };
+        poses.extend([
+            json!({"name":names[0],"parent":base,"rotation":[0.,p*2.,0.]}),
             json!({"name":names[1],"parent":names[0],"rotation":[0.,p*5.,0.]}),
             json!({"name":names[2],"parent":names[0],"rotation":[arm_l,0.,0.]}),
             json!({"name":names[3],"parent":names[0],"rotation":[arm_r,0.,roll]}),
-            json!({"name":names[4],"parent":names[0],"rotation":[leg_l,0.,0.]}),
-            json!({"name":names[5],"parent":names[0],"rotation":[leg_r,0.,0.]}),
-        ];
+            json!({"name":names[4],"parent":hips,"rotation":[leg_l,0.,0.]}),
+            json!({"name":names[5],"parent":hips,"rotation":[leg_r,0.,0.]}),
+        ]);
         frames.push(json!({"time":duration*f,"poses":poses}));
     }
     Ok(
@@ -669,6 +685,23 @@ pub fn generate(path: &str, kind: &str, a: Value) -> Result<Asset> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rig_tree_and_poles() {
+        for rig in ["R6", "R15"] {
+            let seq = animation(&json!({"rig":rig})).unwrap();
+            let poses = seq["frames"][0]["poses"].as_array().unwrap();
+            assert_eq!(poses[0]["name"], "HumanoidRootPart");
+            for (i, p) in poses.iter().enumerate().skip(1) {
+                assert!(poses[..i].iter().any(|a| a["name"] == p["parent"]));
+            }
+            assert_eq!(
+                poses.last().unwrap()["parent"],
+                if rig == "R15" { "LowerTorso" } else { "Torso" }
+            );
+        }
+        let (_, m) = mesh(&json!({"preset":"sphere"}), false).unwrap();
+        assert_eq!(m["triangles"], 32 * 46);
+    }
     #[test]
     fn glb_mesh() {
         let (b, p) = mesh(&json!({"preset":"building"}), false).unwrap();
