@@ -22,7 +22,7 @@ fn call(root: &str, method: &str, args: Value) -> Result<Value> {
     if let Some(kind) = method.strip_prefix("forge_") {
         let a = engine::generate(root, kind, args)?;
         return Ok(
-            json!({"id":a.id,"name":a.name,"kind":a.kind,"path":format!(".vibeforge/assets/{}",a.file),"bytes":a.bytes,"triangles":a.payload.get("triangles"),"materials":a.payload.get("materials")}),
+            json!({"id":a.id,"name":a.name,"kind":a.kind,"path":format!(".vibeforge/assets/{}",a.file),"bytes":a.bytes,"meshes":a.payload.get("meshes"),"triangles":a.payload.get("triangles"),"materials":a.payload.get("materials")}),
         );
     }
     if method == "list_assets" {
@@ -42,6 +42,9 @@ fn call(root: &str, method: &str, args: Value) -> Result<Value> {
             .unwrap_or(json!({"running":false,"connected":false,"writes":false})));
     }
     if method == "roblox_upload" {
+        if !args.is_object() {
+            return Err("Arguments invalides".into());
+        }
         let mut args = args;
         args["project"] = json!(root);
         return sync::remote(method, args);
@@ -64,7 +67,7 @@ pub fn serve(root: &str) {
                     Some(v @ ("2024-11-05" | "2025-03-26" | "2025-06-18")) => v,
                     _ => "2025-11-25",
                 };
-                result["result"] = json!({"protocolVersion":v,"capabilities":{"tools":{}},"serverInfo":{"name":"vibeforge","version":"2.0.0-alpha.4"},"instructions":"Use forge_* directly to create local assets from natural language. For original work prefer custom parts, elements, tracks, emitters, layers or notes over presets. Use metres for GLB geometry. Look at list_assets before reusing outputs. Call studio_status before Studio actions. Use insert_asset for UI, animation and VFX. Use roblox_read by ID and roblox_upload only when asked. Explain the confirmation prompt in VibeForge. Upload returns an operation, not a published game. Never retry a submission automatically. Report the actual result."});
+                result["result"] = json!({"protocolVersion":v,"capabilities":{"tools":{}},"serverInfo":{"name":"vibeforge","version":"2.0.0-alpha.5"},"instructions":"Use forge_* directly to create local assets from natural language. For original work prefer custom parts, elements, tracks, emitters, layers or notes over presets. Use metres for GLB geometry. Look at list_assets before reusing outputs. Call studio_status before Studio actions. Use studio_native with discover for actual Studio tool schemas, then list_roblox_studios. Only operate on the selected instance. Verify test results against console and captures. Do not retry denied actions. Use insert_asset for UI, animation and VFX. Use roblox_read by ID and roblox_upload only when asked. Explain the confirmation prompt in VibeForge. Upload returns an operation, not a published game. Never retry a submission automatically. Report the actual result."});
             }
             "ping" => result["result"] = json!({}),
             "tools/list" => result["result"] = json!({"tools":tools}),
@@ -76,6 +79,17 @@ pub fn serve(root: &str) {
                 } else {
                     Err("Outil inconnu".into())
                 };
+                if name == "studio_native" {
+                    if let Ok(v) = &value {
+                        if v["content"].is_array() {
+                            result["result"] = v.clone();
+                            if writeln!(out, "{result}").and_then(|_| out.flush()).is_err() {
+                                break;
+                            }
+                            continue;
+                        }
+                    }
+                }
                 let failed = value.is_err();
                 let text = match value {
                     Ok(v) => v.to_string(),

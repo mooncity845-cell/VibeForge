@@ -25,6 +25,8 @@ impl Scene {
         let mut primitives = vec![];
         let mut mats = vec![];
         let mut triangles = 0;
+        let mut meshes = Vec::<Value>::new();
+        let mut group = 0;
         for (i, m) in self.0.iter().enumerate() {
             if m.p.is_empty() {
                 continue;
@@ -39,91 +41,110 @@ impl Scene {
             }
             let idx = mats.len();
             mats.push(material);
-            let mut lo = [f32::INFINITY; 3];
-            let mut hi = [f32::NEG_INFINITY; 3];
-            let mut uv = Vec::new();
-            for (p, n) in m.p.chunks_exact(3).zip(m.normal.chunks_exact(3)) {
-                for k in 0..3 {
-                    lo[k] = lo[k].min(p[k]);
-                    hi[k] = hi[k].max(p[k]);
-                }
-                let (u, v) = if n[1].abs() > 0.65 {
-                    (p[0], p[2])
-                } else if n[0].abs() > n[2].abs() {
-                    (p[2], -p[1])
-                } else {
-                    (p[0], -p[1])
+            // Cut on whole triangles before indexing. Keep positions in the same frame.
+            for start in (0..m.p.len()).step_by(180_000) {
+                let end = (start + 180_000).min(m.p.len());
+                let m = Mesh {
+                    p: m.p[start..end].to_vec(),
+                    normal: m.normal[start..end].to_vec(),
+                    color: m.color[start..end].to_vec(),
                 };
-                uv.extend([u / 3., v / 3.]);
-            }
-            // Preserve hard edges, UV seams and colour boundaries. A vertex may
-            // be reused only when every attribute has the same float bits.
-            let mut ids = std::collections::HashMap::<[u32; 9], u32>::new();
-            let vertices = m.p.len() / 3;
-            let mut unique = Vec::new();
-            let mut indices = Vec::with_capacity(vertices);
-            for j in 0..vertices {
-                let key = std::array::from_fn(|k| {
-                    [&m.p, &m.normal, &m.color][k / 3][j * 3 + k % 3].to_bits()
-                });
-                let index = ids.entry(key).or_insert_with(|| {
-                    let id = unique.len() as u32;
-                    unique.push(j);
-                    id
-                });
-                indices.push(*index);
-            }
-            // Avoid the reserved primitive-restart index. Keep a plain stream
-            // when indices and the two extra JSON entries would cost more.
-            let short = unique.len() <= 65535;
-            let indexed =
-                (vertices - unique.len()) * 44 > vertices * (if short { 2 } else { 4 }) + 256;
-            let base = access.len();
-            let count = if indexed { unique.len() } else { vertices };
-            triangles += vertices / 3;
-            for (k, values) in [&m.p, &m.normal, &m.color, &uv].iter().enumerate() {
-                let offset = buffers.len();
-                let stride = if k == 3 { 2 } else { 3 };
-                for j in 0..count {
-                    let start = if indexed { unique[j] } else { j } * stride;
-                    for x in &values[start..start + stride] {
-                        buffers.extend(x.to_le_bytes());
+                let num = (end - start) / 9;
+                if group + num > 20000 {
+                    meshes.push(json!({"primitives":std::mem::take(&mut primitives)}));
+                    group = 0;
+                }
+                group += num;
+                let mut lo = [f32::INFINITY; 3];
+                let mut hi = [f32::NEG_INFINITY; 3];
+                let mut uv = Vec::new();
+                for (p, n) in m.p.chunks_exact(3).zip(m.normal.chunks_exact(3)) {
+                    for k in 0..3 {
+                        lo[k] = lo[k].min(p[k]);
+                        hi[k] = hi[k].max(p[k]);
                     }
-                }
-                let mut acc = json!({"bufferView":views.len(),"componentType":5126,"count":count,"type":if k==3{"VEC2"}else{"VEC3"}});
-                if k == 0 {
-                    acc["min"] = json!(lo);
-                    acc["max"] = json!(hi)
-                }
-                views.push(json!({"buffer":0,"target":34962,"byteOffset":offset,"byteLength":buffers.len()-offset}));
-                access.push(acc)
-            }
-            let mut primitive = json!({"attributes":{"POSITION":base,"NORMAL":base+1,"COLOR_0":base+2,"TEXCOORD_0":base+3},"material":idx});
-            if indexed {
-                let offset = buffers.len();
-                for id in indices {
-                    if short {
-                        buffers.extend((id as u16).to_le_bytes())
+                    let (u, v) = if n[1].abs() > 0.65 {
+                        (p[0], p[2])
+                    } else if n[0].abs() > n[2].abs() {
+                        (p[2], -p[1])
                     } else {
-                        buffers.extend(id.to_le_bytes())
+                        (p[0], -p[1])
+                    };
+                    uv.extend([u / 3., v / 3.]);
+                }
+                // Preserve hard edges, UV seams and colour boundaries. A vertex may
+                // be reused only when every attribute has the same float bits.
+                let mut ids = std::collections::HashMap::<[u32; 9], u32>::new();
+                let vertices = m.p.len() / 3;
+                let mut unique = Vec::new();
+                let mut indices = Vec::with_capacity(vertices);
+                for j in 0..vertices {
+                    let key = std::array::from_fn(|k| {
+                        [&m.p, &m.normal, &m.color][k / 3][j * 3 + k % 3].to_bits()
+                    });
+                    let index = ids.entry(key).or_insert_with(|| {
+                        let id = unique.len() as u32;
+                        unique.push(j);
+                        id
+                    });
+                    indices.push(*index);
+                }
+                // Avoid the reserved primitive-restart index. Keep a plain stream
+                // when indices and the two extra JSON entries would cost more.
+                let short = unique.len() <= 65535;
+                let indexed =
+                    (vertices - unique.len()) * 44 > vertices * (if short { 2 } else { 4 }) + 256;
+                let base = access.len();
+                let count = if indexed { unique.len() } else { vertices };
+                triangles += vertices / 3;
+                for (k, values) in [&m.p, &m.normal, &m.color, &uv].iter().enumerate() {
+                    let offset = buffers.len();
+                    let stride = if k == 3 { 2 } else { 3 };
+                    for j in 0..count {
+                        let start = if indexed { unique[j] } else { j } * stride;
+                        for x in &values[start..start + stride] {
+                            buffers.extend(x.to_le_bytes());
+                        }
+                    }
+                    let mut acc = json!({"bufferView":views.len(),"componentType":5126,"count":count,"type":if k==3{"VEC2"}else{"VEC3"}});
+                    if k == 0 {
+                        acc["min"] = json!(lo);
+                        acc["max"] = json!(hi)
+                    }
+                    views.push(json!({"buffer":0,"target":34962,"byteOffset":offset,"byteLength":buffers.len()-offset}));
+                    access.push(acc)
+                }
+                let mut primitive = json!({"attributes":{"POSITION":base,"NORMAL":base+1,"COLOR_0":base+2,"TEXCOORD_0":base+3},"material":idx});
+                if indexed {
+                    let offset = buffers.len();
+                    for id in indices {
+                        if short {
+                            buffers.extend((id as u16).to_le_bytes())
+                        } else {
+                            buffers.extend(id.to_le_bytes())
+                        }
+                    }
+                    primitive["indices"] = json!(access.len());
+                    access.push(json!({"bufferView":views.len(),"componentType":if short{5123}else{5125},"count":vertices,"type":"SCALAR"}));
+                    views.push(json!({"buffer":0,"target":34963,"byteOffset":offset,"byteLength":buffers.len()-offset}));
+                    while buffers.len() % 4 != 0 {
+                        buffers.push(0)
                     }
                 }
-                primitive["indices"] = json!(access.len());
-                access.push(json!({"bufferView":views.len(),"componentType":if short{5123}else{5125},"count":vertices,"type":"SCALAR"}));
-                views.push(json!({"buffer":0,"target":34963,"byteOffset":offset,"byteLength":buffers.len()-offset}));
-                while buffers.len() % 4 != 0 {
-                    buffers.push(0)
-                }
+                primitives.push(primitive);
             }
-            primitives.push(primitive);
         }
         if triangles == 0 || triangles > 60000 {
             return Err("Budget de géométrie hors limites".into());
         }
-        let doc = json!({"asset":{"version":"2.0","generator":"VibeForge"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":name,"mesh":0}],"meshes":[{"primitives":primitives}],"materials":mats,"buffers":[{"byteLength":buffers.len()}],"bufferViews":views,"accessors":access});
+        meshes.push(json!({"primitives":primitives}));
+        let nodes: Vec<_> = (0..meshes.len())
+            .map(|i| json!({"name":format!("{name}_{}",i+1),"mesh":i}))
+            .collect();
+        let doc = json!({"asset":{"version":"2.0","generator":"VibeForge"},"scene":0,"scenes":[{"nodes":(0..nodes.len()).collect::<Vec<_>>()}],"nodes":nodes,"meshes":meshes,"materials":mats,"buffers":[{"byteLength":buffers.len()}],"bufferViews":views,"accessors":access});
         Ok((
             encode_glb(doc, buffers)?,
-            json!({"triangles":triangles,"materials":mats.len(),"format":"GLB 2.0","preset":name}),
+            json!({"meshes":meshes.len(),"triangles":triangles,"materials":mats.len(),"format":"GLB 2.0","preset":name}),
         ))
     }
 }
@@ -250,6 +271,66 @@ pub(super) fn compose(a: &Value) -> Result<(Vec<u8>, Value)> {
                     for j in 0..3 {
                         pt[j] *= size[j]
                     }
+                }
+            }
+            "tube" => {
+                // Transport an orthonormal frame along the polyline (no twist at vertical turns).
+                let pts = list(p, "path", 80)?
+                    .iter()
+                    .map(|pt| triple(pt, -500., 500.))
+                    .collect::<Result<Vec<_>>>()?;
+                if pts.len() < 2 {
+                    return Err("Deux points minimum".into());
+                }
+                let radius = n(p, "radius", 0.08, 0.002, 25.)?;
+                let seg = whole(p, "segments", 16, 6, 64)?;
+                let cross = |a: V, b: V| {
+                    [
+                        a[1] * b[2] - a[2] * b[1],
+                        a[2] * b[0] - a[0] * b[2],
+                        a[0] * b[1] - a[1] * b[0],
+                    ]
+                };
+                let unit = |v: V| -> Result<V> {
+                    let l = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+                    if l < 1e-5 {
+                        return Err("Trajet du tube dégénéré".into());
+                    }
+                    Ok(v.map(|x| x / l))
+                };
+                let mut axis = [0., 1., 0.];
+                let mut prev = Vec::<V>::new();
+                for (j, &pt) in pts.iter().enumerate() {
+                    if j > 0 {
+                        unit(sub(pt, pts[j - 1]))?;
+                    }
+                    let dir = unit(sub(
+                        pts[(j + 1).min(pts.len() - 1)],
+                        pts[j.saturating_sub(1)],
+                    ))?;
+                    let b = unit(cross(dir, axis))
+                        .or_else(|_| unit(cross(dir, [1., 0., 0.])))
+                        .or_else(|_| unit(cross(dir, [0., 0., 1.])))?;
+                    axis = cross(b, dir);
+                    let ring: Vec<V> = (0..seg)
+                        .map(|k| {
+                            let (sn, cs) =
+                                (std::f32::consts::TAU * k as f32 / seg as f32).sin_cos();
+                            std::array::from_fn(|l| pt[l] + radius * (cs * axis[l] + sn * b[l]))
+                        })
+                        .collect();
+                    for k in 0..seg {
+                        let l = (k + 1) % seg;
+                        if j == 0 {
+                            m.tri(pt, ring[l], ring[k], c)
+                        } else {
+                            m.quad(prev[k], prev[l], ring[l], ring[k], c)
+                        }
+                        if j + 1 == pts.len() {
+                            m.tri(pt, ring[k], ring[l], c)
+                        }
+                    }
+                    prev = ring;
                 }
             }
             "mesh" => {
@@ -558,6 +639,50 @@ pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
         }
         for (v, d) in heights.iter_mut().zip(delta) {
             *v += d
+        }
+    }
+    // Flatten buildable plots or carve a continuous river along a normalized path.
+    if a.get("corridors").is_some() {
+        for cut in list(a, "corridors", 12)? {
+            let path = list(cut, "points", 32)?
+                .iter()
+                .map(|p| {
+                    let pair = p
+                        .as_array()
+                        .filter(|v| v.len() == 2)
+                        .ok_or("Point [x,z] attendu")?;
+                    let coord = |i: usize| {
+                        pair[i]
+                            .as_f64()
+                            .filter(|x| (0.0..=1.0).contains(x))
+                            .map(|x| x as f32)
+                            .ok_or("Coordonnée hors terrain")
+                    };
+                    Ok::<_, String>((coord(0)? * w, coord(1)? * d))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            if path.len() < 2 {
+                return Err("Trajet trop court".into());
+            }
+            let width = n(cut, "width", 4., 0.1, 500.)? * 0.5;
+            let edge = n(cut, "feather", 3., 0.01, 250.)?;
+            let level = n(cut, "level", (water - 0.045).max(0.), 0., 1.)?;
+            for (i, y) in heights.iter_mut().enumerate() {
+                let x = (i % stride) as f32 * w / r as f32;
+                let z = (i / stride) as f32 * d / r as f32;
+                let dist = path
+                    .windows(2)
+                    .map(|p| {
+                        let (a, b) = p[0];
+                        let (dx, dz) = (p[1].0 - a, p[1].1 - b);
+                        let u = (((x - a) * dx + (z - b) * dz) / (dx * dx + dz * dz).max(1e-8))
+                            .clamp(0., 1.);
+                        (x - a - u * dx).hypot(z - b - u * dz)
+                    })
+                    .fold(f32::INFINITY, f32::min);
+                let u = ((dist - width) / edge).clamp(0., 1.);
+                *y += (level - *y) * (1. - u * u * (3. - 2. * u));
+            }
         }
     }
     let pt = |i: usize| {

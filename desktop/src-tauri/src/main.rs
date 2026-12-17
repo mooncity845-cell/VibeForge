@@ -1,11 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod cloud;
 mod engine;
+mod history;
 mod mcp;
 mod profile;
 mod setup;
 mod sync;
 mod terminal;
+mod voice;
 
 use engine::Result as VfResult;
 use serde_json::{json, Value};
@@ -108,7 +110,7 @@ async fn studio(
             bridge.send(name, payload)
         } else if matches!(
             action.as_str(),
-            "inspect_scene" | "audit_scene" | "create_road" | "create_building"
+            "sync_script" | "inspect_scene" | "audit_scene" | "create_road" | "create_building"
         ) {
             bridge.send(&action, options)
         } else {
@@ -164,6 +166,8 @@ fn main() {
             terminal::kill,
             terminal::resize,
             terminal::configure,
+            versions,
+            voice_input,
             plugin,
             server,
             status,
@@ -230,4 +234,17 @@ fn cancel_profile() {
 #[tauri::command]
 fn answer_request(state: tauri::State<SyncState>, id: String, allow: bool) -> VfResult<()> {
     state.answer(&id, allow)
+}
+
+#[tauri::command]
+async fn versions(project: String, opts: Value) -> VfResult<Value> {
+    tauri::async_runtime::spawn_blocking(move || history::run(&project, opts))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn voice_input(action: String, lang: String, pcm: String) -> VfResult<Value> {
+    tauri::async_runtime::spawn_blocking(move || voice::run(&action, &lang, &pcm))
+        .await
+        .map_err(|e| e.to_string())?
 }

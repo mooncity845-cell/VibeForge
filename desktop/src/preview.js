@@ -8,6 +8,7 @@ const node = (host, tag, cls) => {
 const percent = (x) => 100 * x + "%";
 function screen(host, p) {
   const frame = node(host, "div", "screen");
+  const byName = new Map();
   for (const item of p.elements) {
     const n = node(frame, "div"),
       color = /^#[\da-f]{6}$/i.test(item.color) ? item.color : "#ffffff";
@@ -43,6 +44,23 @@ function screen(host, p) {
       if (parseInt(color.slice(3, 5), 16) > 153) n.style.color = "#111d19";
     }
     n.textContent = item.text || "";
+    byName.set(item.name, n);
+    n.hidden = !!item.hidden;
+    if (item.type === "button" && item.toggle) {
+      n.role = "button";
+      n.tabIndex = 0;
+      n.style.cursor = "pointer";
+      n.onclick = () => {
+        const t = byName.get(item.toggle);
+        if (t) t.hidden = !t.hidden;
+      };
+      n.onkeydown = (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          n.click();
+        }
+      };
+    }
   }
   const ro = new ResizeObserver(() => {
     const s =
@@ -94,7 +112,8 @@ function particles(host, p) {
   });
   ro.observe(host);
   let raf,
-    last = performance.now();
+    last = performance.now(),
+    origin = last;
   const layers = (p.emitters || [p])
     .slice(0, 6)
     .map((layer) => ({ p: layer, carry: 0, cloud: [] }));
@@ -114,7 +133,15 @@ function particles(host, p) {
         magic || smoke ? 0 : -p.speed / p.lifetime,
         0,
       ];
-      layer.carry = Math.min(100, layer.carry + dt * p.rate);
+      const cycle = (now - origin) / 1000 - (p.offset || 0);
+      if (cycle < 0) continue;
+      if (p.burst) {
+        const turn = Math.floor(cycle / Math.max(1, p.lifetime + 0.5));
+        if (layer.turn !== turn) {
+          layer.turn = turn;
+          layer.carry = Math.floor(p.burst);
+        }
+      } else layer.carry = Math.min(100, layer.carry + dt * p.rate);
       while (layer.carry >= 1 && cloud.length < 510) {
         const angle = (Math.random() * 2 - 1) * spread,
           speed = p.speed * (0.75 + 0.25 * Math.random());
@@ -160,10 +187,12 @@ function particles(host, p) {
               : 1.2 + 2 * (1 - f)
             : Math.max(0.5, scale * 0.5 * (p.size * (1 - f) + p.endSize * f));
         ctx.beginPath();
-        ctx.arc(
+        ctx.ellipse(
           canvas.width / 2 + s.x * scale,
           canvas.height * (spread > 1.8 ? 0.5 : 0.7) - s.y * scale,
           radius,
+          radius * (1 + (p.stretch || 0)),
+          (s.age * (p.spin || 0) * Math.PI) / 180,
           0,
           Math.PI * 2,
         );
@@ -376,6 +405,14 @@ async function scene(host, a, bytes) {
       start = performance.now(),
       pos = 0;
     const p = a.payload;
+    let rate = 1;
+    const slow = node(bar, "button", "secondary");
+    slow.textContent = "1×";
+    slow.onclick = () => {
+      rate = rate === 1 ? 0.25 : rate === 0.25 ? 0.1 : 1;
+      slow.textContent = rate + "×";
+      start = performance.now() - (1000 * pos) / rate;
+    };
     slider.type = "range";
     slider.setAttribute("aria-label", "Position de lecture");
     slider.min = 0;
@@ -384,20 +421,29 @@ async function scene(host, a, bytes) {
     function update() {
       rig.pose(poseAt(p.frames, pos));
       slider.value = pos;
-      time.textContent = pos.toFixed(2) + " / " + p.duration + " s";
+      time.textContent =
+        pos.toFixed(2) +
+        " / " +
+        p.duration +
+        " s " +
+        (p.frames
+          .find(
+            (f) => f.markers?.length && pos >= f.time && pos - f.time < 0.24,
+          )
+          ?.markers?.join(" · ") || "");
       toggle.textContent = playing ? "Pause" : "Lecture";
       paint();
     }
     function tick(now) {
       if (!playing) return;
-      pos = ((now - start) / 1000) % p.duration;
+      pos = (((now - start) * rate) / 1000) % p.duration;
       update();
       raf = requestAnimationFrame(tick);
     }
     toggle.onclick = () => {
       playing = !playing;
       cancelAnimationFrame(raf);
-      start = performance.now() - 1000 * pos;
+      start = performance.now() - (1000 * pos) / rate;
       update();
       if (playing) raf = requestAnimationFrame(tick);
     };

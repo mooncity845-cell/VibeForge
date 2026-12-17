@@ -54,7 +54,7 @@ try {
     .split(/\r?\n/)
     .map((x) => JSON.parse(x).result);
   assert.equal(replies.length, requests.length);
-  assert.equal(replies[1].tools.length, 21);
+  assert.equal(replies[1].tools.length, 22);
   for (const reply of replies.slice(2, -1)) {
     assert.equal(reply.isError, false, reply.content[0].text);
     const item = JSON.parse(reply.content[0].text);

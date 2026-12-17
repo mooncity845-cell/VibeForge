@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-fn valid_name(name: &str) -> bool {
+pub fn valid_name(name: &str) -> bool {
     let stem = name
         .split('.')
         .next()
@@ -106,8 +106,31 @@ fn response(r: &mut impl BufRead, id: u32) -> Result<Value> {
     }
     Err("Réponse de Studio MCP absente ou invalide.".into())
 }
-fn handshake(input: impl Read, mut out: impl Write) -> Result<usize> {
-    let mut r = BufReader::new(input.take(2 * 1024 * 1024));
+const NATIVE: &[&str] = &[
+    "list_roblox_studios",
+    "search_game_tree",
+    "inspect_instance",
+    "script_read",
+    "script_search",
+    "script_grep",
+    "get_studio_state",
+    "start_stop_play",
+    "get_console_output",
+    "screen_capture",
+    "character_navigation",
+    "user_keyboard_input",
+    "user_mouse_input",
+    "search_asset",
+    "generate_mesh",
+    "generate_material",
+    "generate_animation",
+    "generate_procedural_model",
+    "wait_job_finished",
+    "generate_avatar",
+    "insert_asset",
+];
+fn exchange(input: impl Read, mut out: impl Write, request: Option<Value>) -> Result<Value> {
+    let mut r = BufReader::new(input.take(14 * 1024 * 1024));
     let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"VibeForge","version":env!("CARGO_PKG_VERSION")}}});
     writeln!(out, "{init}")
         .and_then(|_| out.flush())
@@ -131,12 +154,48 @@ fn handshake(input: impl Read, mut out: impl Write) -> Result<usize> {
         })
         .count();
     if count == 0 {
-        Err("Aucun outil annoncé par Studio MCP.".into())
-    } else {
-        Ok(count)
+        return Err("Aucun outil annoncé par Studio MCP.".into());
     }
+    let Some(args) = request else {
+        return Ok(json!(count));
+    };
+    let name = args["tool"].as_str().ok_or("Nom d’outil manquant")?;
+    let available: Vec<_> = tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| NATIVE.contains(&t["name"].as_str().unwrap_or("")))
+        .collect();
+    if name == "discover" {
+        return Ok(json!({"content":[{"type":"text","text":json!(available).to_string()}]}));
+    }
+    if !available.iter().any(|t| t["name"] == name) {
+        return Err("Outil absent ou non autorisé par VibeForge".into());
+    }
+    let params = args.get("arguments").cloned().unwrap_or(json!({}));
+    if !params.is_object()
+        || (name != "list_roblox_studios"
+            && !params["studio_id"]
+                .as_str()
+                .is_some_and(|s| !s.trim().is_empty()))
+    {
+        return Err("Choisis un studio_id explicite".into());
+    }
+    let msg = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":name,"arguments":params}});
+    writeln!(out, "{msg}")
+        .and_then(|_| out.flush())
+        .map_err(|e| e.to_string())?;
+    response(&mut r, 3)
+}
+#[cfg(test)]
+fn handshake(input: impl Read, out: impl Write) -> Result<usize> {
+    Ok(exchange(input, out, None)?.as_u64().unwrap() as usize)
 }
 pub fn probe() -> Result<usize> {
+    Ok(native(None)?.as_u64().unwrap_or(0) as usize)
+}
+pub fn native(request: Option<Value>) -> Result<Value> {
+    let wait = if request.is_some() { 90 } else { 6 };
     let dir = installed().ok_or("Studio non trouvé")?;
     let path = mcp_exe(&dir).ok_or("StudioMCP.exe non trouvé")?;
     let mut cmd = Command::new(path);
@@ -158,10 +217,10 @@ pub fn probe() -> Result<usize> {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .spawn(move || {
-                let _ = tx.send(handshake(input, out));
+                let _ = tx.send(exchange(input, out, request));
             })
             .map_err(|e| e.to_string())?;
-        rx.recv_timeout(Duration::from_secs(6))
+        rx.recv_timeout(Duration::from_secs(wait))
             .map_err(|_| "Studio MCP ne répond pas. Vérifie son activation dans Studio.")?
     })();
     let _ = child.kill();
@@ -208,4 +267,26 @@ mod tests {
         }
         assert!(handshake(&b""[..], vec![]).is_err())
     }
+}
+#[cfg(test)]
+#[test]
+fn native_proxy_is_scoped() {
+    let input=[json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}}}),json!({"tools":[{"name":"execute_luau","inputSchema":{}},{"name":"screen_capture","inputSchema":{}}]}),json!({"content":[{"type":"image","data":"test"}]})].into_iter().enumerate().map(|(i,r)|format!("{}\n",json!({"jsonrpc":"2.0","id":i+1,"result":r}))).collect::<String>();
+    let ask = |tool: &str, args: Value| {
+        exchange(
+            input.as_bytes(),
+            Vec::new(),
+            Some(json!({"tool":tool,"arguments":args})),
+        )
+    };
+    assert!(!ask("discover", json!({}))
+        .unwrap()
+        .to_string()
+        .contains("execute_luau"));
+    assert!(ask("execute_luau", json!({"studio_id":"x"})).is_err());
+    assert!(ask("screen_capture", json!({})).is_err());
+    assert_eq!(
+        ask("screen_capture", json!({"studio_id":"x"})).unwrap()["content"][0]["type"],
+        "image"
+    );
 }

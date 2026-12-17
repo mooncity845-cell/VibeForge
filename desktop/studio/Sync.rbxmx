@@ -147,6 +147,11 @@ handlers.create_animation=function(a)
         local k=Instance.new("Keyframe")
         k.Time=time
         k.Parent=seq
+        for _,marker in ipairs(f.markers or {}) do
+            local cue=Instance.new("KeyframeMarker")
+            cue.Name=tostring(marker):sub(1,80)
+            cue.Parent=k
+        end
         local poses={}
         for _,p in ipairs(f.poses) do
             if type(p.name)~="string" or poses[p.name] then error("Pose dupliquée ou invalide") end
@@ -217,6 +222,31 @@ local function emit(p,a)
             emitter.Transparency=NumberSequence.new(1-opacity,1)
         end
     end
+    if a.spin then emitter.RotSpeed=NumberRange.new(a.spin) end
+    if a.stretch then emitter.Squash=NumberSequence.new(a.stretch) end
+    local offset=tonumber(a.offset) or 0
+    local burst=math.clamp(math.floor(tonumber(a.burst) or 0),0,100)
+    if burst>0 or offset>0 then
+        emitter.Enabled=false
+        task.delay(offset,function()
+            if emitter:IsDescendantOf(workspace) then
+                if burst>0 then emitter:Emit(burst) else emitter.Enabled=true end
+            end
+        end)
+    end
+    if tonumber(a.flash) and a.flash>0 then
+        local light=Instance.new("PointLight")
+        light.Color=color(a.color)
+        light.Brightness=a.flash
+        light.Enabled=false
+        light.Parent=p
+        task.delay(offset,function()
+            if light.Parent then
+                light.Enabled=true
+                game:GetService("TweenService"):Create(light,TweenInfo.new(0.35),{Brightness=0}):Play()
+            end
+        end)
+    end
     emitter.Parent=p
 end
 handlers.create_vfx=function(a)
@@ -240,6 +270,63 @@ handlers.create_sound=function(a)
     sound.Parent=p
     p.Parent=getRoot()
     return {name=p.Name,assetId=a.assetId,note="Audio ajouté, vérifier droits et lecture dans Studio."}
+end
+-- Fingerprint local editor contents to catch conflicting Studio changes.
+local function fingerprint(code)
+    local x,y=1,7
+    for i=1,#code do
+        local c=string.byte(code,i)
+        x=(x*257+c)%2147483647
+        y=(y*263+c)%2147483629
+    end
+    return tostring(#code).."-"..tostring(x).."-"..tostring(y)
+end
+handlers.sync_script=function(a)
+    local path,source=a.path,a.source
+    assert(type(path)=="string" and #path<=512 and type(source)=="string" and #source<=100000,"Fichier incorrect")
+    assert(a.session==studioId,"La scène a changé")
+    local name=path:match("([^/]+)%.luau?$")
+    assert(name,"Extension invalide")
+    local class="ModuleScript"
+    local parent=game:GetService("ReplicatedStorage")
+    if name:match("%.server$") then class="Script" parent=game:GetService("ServerScriptService")
+    elseif name:match("%.client$") then class="LocalScript" parent=game:GetService("StarterPlayer").StarterPlayerScripts end
+    name=name:gsub("%.server$",""):gsub("%.client$","")
+    local function folder(at,key)
+        local item=at:FindFirstChild(key)
+        if item then assert(item:IsA("Folder") and item:GetAttribute("VibeForgeCode")==true,"Dossier existant non géré") return item end
+        local f=Instance.new("Folder")
+        f.Name=key
+        f:SetAttribute("VibeForgeCode",true)
+        f.Parent=at
+        return f
+    end
+    parent=folder(parent,"VibeForge")
+    for step in path:gmatch("([^/]+)/") do parent=folder(parent,step) end
+    local obj=parent:FindFirstChild(name)
+    local editor=game:GetService("ScriptEditorService")
+    if obj then
+        assert(obj.ClassName==class and obj:GetAttribute("VibeForgePath")==path and obj:GetAttribute("VibeForgeProject")==a.projectKey,"Autre script déjà présent")
+        local current=editor:GetEditorSource(obj)
+        if current==source then return {path=obj:GetFullName()} end
+        assert(fingerprint(current)==obj:GetAttribute("VibeForgeHash"),"Conflit avec Studio. Compare les deux versions.")
+        local updated=false
+        editor:UpdateSourceAsync(obj,function(old)
+            updated=old==current
+            if updated then return source end
+            return nil
+        end)
+        assert(updated,"Le fichier Studio a changé")
+    else
+        obj=Instance.new(class)
+        obj.Name=name
+        obj.Source=source
+        obj:SetAttribute("VibeForgePath",path)
+        obj:SetAttribute("VibeForgeProject",a.projectKey)
+        obj.Parent=parent
+    end
+    obj:SetAttribute("VibeForgeHash",fingerprint(source))
+    return {path=obj:GetFullName()}
 end
 handlers.create_script=function(a)
     if a.kind~="Script" and a.kind~="LocalScript" and a.kind~="ModuleScript" then error("Type script interdit") end
@@ -290,6 +377,31 @@ handlers.create_ui=function(a)
         end
         if item.radius or kind=="button" then create("UICorner",{CornerRadius=UDim.new(0,math.clamp(tonumber(item.radius) or 8,0,100))},box) end
         box.Parent=gui
+    end
+    local links=false
+    for i,item in ipairs(a.elements) do
+        local el=gui:GetChildren()[i]
+        el.Visible=not item.hidden
+        if item.type=="button" and item.toggle and item.toggle~="" then
+            el:SetAttribute("ToggleTarget",item.toggle)
+            links=true
+        end
+    end
+    if links then
+        local behavior=Instance.new("LocalScript")
+        behavior.Name="ToggleLayers"
+        behavior.Source=[=[
+for _,button in ipairs(script.Parent:GetChildren()) do
+    local name=button:GetAttribute("ToggleTarget")
+    if name and button:IsA("GuiButton") then
+        local layer=script.Parent:FindFirstChild(name)
+        if layer and layer:IsA("GuiObject") then
+            button.Activated:Connect(function() layer.Visible=not layer.Visible end)
+        end
+    end
+end
+]=]
+        behavior.Parent=gui
     end
     gui.Parent=game:GetService("StarterGui")
     return {path=gui:GetFullName(),elements=#a.elements}
@@ -381,7 +493,7 @@ local function connect()
     task.spawn(function()
         local failures=0
         while active and generation==thisGeneration do
-            local ok,reply=pcall(request,"/poll",{id=studioId,studio=game.Name,writes=allowWrites})
+            local ok,reply=pcall(request,"/poll",{id=studioId,studio=game.Name.." · "..tostring(game.PlaceId),writes=allowWrites})
             if not active or generation~=thisGeneration then break end
             if ok then
                 failures=0

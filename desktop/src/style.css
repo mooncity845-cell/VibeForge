@@ -1654,3 +1654,90 @@ summary {
     flex-wrap: wrap;
   }
 }
+
+.vault {
+  max-width: 900px;
+  margin: auto;
+  padding: 30px 32px 64px;
+}
+.vaulthead,
+.vaultrow,
+.revision {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.vaultrow,
+.revision {
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.vaultrow > div,
+.revision > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.vaultrow p,
+.vault h3 {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 6px 0;
+}
+.vault h3 {
+  margin-top: 32px;
+}
+.vault small,
+#targetFolder {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  margin-top: 5px;
+  color: #c4b8ff;
+}
+.vault button {
+  font-size: 12px;
+}
+.vfDiff {
+  max-height: 42vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.75;
+}
+.speech textarea {
+  resize: vertical;
+  min-height: 96px;
+  width: 100%;
+  border-radius: 8px;
+  padding: 12px;
+  background: #13141b;
+  color: var(--ink);
+  border: 1px solid #3c3a4e;
+  font: inherit;
+  line-height: 1.5;
+}
+.speech p,
+#teamForm p {
+  font-size: 12px;
+  line-height: 1.55;
+}
+.monitoring:after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #a7e7c2;
+}
+.screen [role="button"]:hover {
+  filter: brightness(1.14);
+}
+.screen [hidden] {
+  display: none !important;
+}
+#approval pre {
+  direction: ltr;
+  unicode-bidi: plaintext;
+}

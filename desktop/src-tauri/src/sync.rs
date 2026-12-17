@@ -108,7 +108,7 @@ impl State {
             .is_some_and(|t| t.elapsed() < Duration::from_secs(5))
     }
     fn status(&self) -> Value {
-        json!({"running":true,"connected":self.connected(),"writes":self.writes&&self.connected(),"studio":self.studio})
+        json!({"running":true,"connected":self.connected(),"writes":self.writes&&self.connected(),"studio":self.studio,"session":self.id})
     }
     fn clear(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
@@ -244,6 +244,19 @@ fn decide(state: &Mutex<State>, id: &str, allow: bool) -> Result<()> {
         .map_err(|_| "Demande expirée.".to_string())
 }
 fn confirmed(state: &Mutex<State>, name: &str, args: Value) -> Result<Value> {
+    if name == "studio_native" {
+        let tool = args["tool"].as_str().ok_or("Outil absent")?;
+        if tool != "discover" {
+            let target = args["arguments"]["studio_id"]
+                .as_str()
+                .unwrap_or("Studio local");
+            approve(
+                state,
+                json!({"action":"native","title":tool,"target":target,"args":args["arguments"]}),
+            )?;
+        }
+        return crate::setup::native(Some(args));
+    }
     if matches!(name, "roblox_read" | "roblox_upload") {
         return crate::cloud::run(name, &args, |details| approve(state, details));
     }
@@ -293,6 +306,7 @@ fn enqueue(state: &Mutex<State>, name: &str, args: Value, epoch: Option<u64>) ->
                 | "create_ui"
                 | "create_sound"
                 | "create_script"
+                | "sync_script"
                 | "inspect_scene"
                 | "audit_scene"
                 | "create_road"
@@ -399,6 +413,9 @@ impl Bridge {
                         .and_then(|v| match req.url() {
                             "/poll" => st.lock().unwrap().poll(v),
                             "/result" => st.lock().unwrap().finish(v),
+                            "/tool" if v["name"] == "sync_script" => {
+                                Err("Réservé au suivi du projet".into())
+                            }
                             _ => confirmed(
                                 &st,
                                 v["name"].as_str().unwrap_or(""),
@@ -443,12 +460,12 @@ pub fn remote(name: &str, args: Value) -> Result<Value> {
     let mut stream =
         TcpStream::connect(("127.0.0.1", PORT)).map_err(|_| "Active le serveur dans VibeForge")?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(140)))
+        .set_read_timeout(Some(Duration::from_secs(195)))
         .map_err(|e| e.to_string())?;
     write!(stream,"POST /tool HTTP/1.0\r\nHost: 127.0.0.1:{PORT}\r\nX-VibeForge-Token: {}\r\nContent-Length: {}\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n{}",keys[2],body.len(),body).map_err(|e|e.to_string())?;
     let mut data = String::new();
     stream
-        .take(600000)
+        .take(16 * 1024 * 1024)
         .read_to_string(&mut data)
         .map_err(|e| e.to_string())?;
     let v: Value = serde_json::from_str(

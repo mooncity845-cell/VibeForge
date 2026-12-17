@@ -1,3 +1,5 @@
+import { timelines } from "./versions.js";
+import { voice } from "./voice.js";
 import { art, coverKey } from "./covers.js";
 import logoURL from "../src-tauri/icons/icon.png";
 import "./style.css";
@@ -9,6 +11,9 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   createElement,
+  History,
+  Users,
+  Mic,
   FolderOpen,
   Plus,
   Search,
@@ -43,6 +48,9 @@ import {
 } from "lucide";
 import { providers, modes, escapeText as esc, basename } from "./catalog.js";
 const icons = {
+  History,
+  Users,
+  Mic,
   FolderOpen,
   Plus,
   Search,
@@ -89,6 +97,7 @@ const btn = (a, k, title) =>
 const views = {
   agents: ["Prompt", "Agents"],
   assets: ["Library", "Créations"],
+  versions: ["History", "Versions"],
   game: ["Gamepad2", "Roblox Studio"],
 };
 const logo = `<img class="logo" src="${logoURL}" alt="">`;
@@ -162,6 +171,19 @@ function show(title, html) {
   $("#dialogbody").innerHTML = html;
   if (!modal.open) modal.showModal();
 }
+const vault = timelines({
+  invoke,
+  open,
+  saved,
+  save,
+  show,
+  modal,
+  notice,
+  icon,
+  active: () => project,
+  status: () => connected,
+  blocked: () => modal.open || approval.open || !!connected.pending,
+});
 const activeFor = (p) =>
   sessions.filter((s) => s.project === p && !s.ended).length;
 const keyOf = (p) => p.toLowerCase().replaceAll("/", "\\").replace(/\\+$/, "");
@@ -340,17 +362,25 @@ function confirmPending() {
   if (requestId === p.id || modal.open) return;
   requestId = p.id;
   const d = p.details,
-    studio = d.action === "studio",
+    native = d.action === "native",
+    studio = d.action === "studio" || native,
+    code = d.action === "studio" && d.title === "sync_script",
     reading = d.action === "read";
-  const label = studio
-    ? "Modifier cette scène ?"
-    : reading
-      ? "Autoriser la lecture ?"
-      : "Envoyer sur Roblox ?";
-  const details = studio
-    ? `<details><summary>Voir les paramètres</summary><pre>${esc(JSON.stringify(d.args, null, 2))}</pre></details>`
-    : `<p class="filePath">${esc(d.path)}</p>`;
-  approval.innerHTML = `<h2>${label}</h2><p>${studio ? "Scène" : "Compte"} · <b>${esc(d.target)}</b></p><strong dir="auto">${esc(d.title)}</strong>${d.bytes ? `<p>${esc(d.kind)} · ${(d.bytes / 1024).toFixed(1)} Ko</p>` : ""}${details}<p>${studio ? "Cette action modifiera la scène ouverte dans Studio." : reading ? "L’agent recevra les informations renvoyées par Roblox." : "Le fichier sera envoyé sur le compte indiqué. Les limites et la modération Roblox s’appliquent."}</p><div class="line"><button autofocus class="secondary" id="deny">Refuser</button><button class="primary" id="accept">${reading ? "Lire" : studio ? "Modifier" : "Envoyer"} une fois</button></div>`;
+  const label = native
+    ? "Autoriser cet outil Studio ?"
+    : code
+      ? "Synchroniser ce fichier ?"
+      : studio
+        ? "Modifier cette scène ?"
+        : reading
+          ? "Autoriser la lecture ?"
+          : "Envoyer sur Roblox ?";
+  const details = code
+    ? `<p>${esc(d.args.projectName)} · ${esc(d.args.path)}</p><pre>${esc(d.args.source)}</pre>`
+    : studio
+      ? `<details><summary>Voir les paramètres</summary><pre>${esc(JSON.stringify(d.args, null, 2))}</pre></details>`
+      : `<p class="filePath">${esc(d.path)}</p>`;
+  approval.innerHTML = `<h2>${label}</h2><p>${studio ? "Scène" : "Compte"} · <b>${esc(d.target)}</b></p><strong dir="auto">${esc(d.title)}</strong>${d.bytes ? `<p>${esc(d.kind)} · ${(d.bytes / 1024).toFixed(1)} Ko</p>` : ""}${details}<p>${native ? "L’outil pourra modifier le jeu ou transmettre son résultat à l’agent. Les générations peuvent consommer ton quota." : code ? "Les scripts client et serveur pourront s’exécuter pendant la prochaine partie." : studio ? "Cette action modifiera la scène ouverte dans Studio." : reading ? "L’agent recevra les informations renvoyées par Roblox." : "Le fichier sera envoyé sur le compte indiqué. Les limites et la modération Roblox s’appliquent."}</p><div class="line"><button autofocus class="secondary" id="deny">Refuser</button><button class="primary" id="accept">${native ? "Autoriser" : reading ? "Lire" : studio ? "Modifier" : "Envoyer"} une fois</button></div>`;
   const answer = async (allow) => {
     if (requestId !== p.id) return;
     answered = p.id;
@@ -502,6 +532,7 @@ async function switchProject(path, fast = false) {
   if (before !== generation) return false;
   const existing = projects.includes(p);
   if (!existing) projects.push(p);
+  if (project !== p) vault.change();
   project = p;
   recent = [p, ...recent.filter((x) => x !== p)].slice(0, 32);
   save("recent4", recent);
@@ -661,7 +692,7 @@ async function launch(agent) {
     if (s.ended && s.project === project) closeSession(s);
   const id = crypto.randomUUID(),
     el = document.createElement("article");
-  el.innerHTML = `<div class="panehead" draggable="true">${icon("GripVertical", 15)}<span class="cli ${agent}">${icon("Prompt", 15)}</span><b>${providers[agent]}</b><small class="live">Démarrage…</small><span class="space"></span><button class="icon max" title="Agrandir ou réduire"></button><button class="icon close" title="Fermer le terminal">${icon("X", 15)}</button></div><div class="term"></div>`;
+  el.innerHTML = `<div class="panehead" draggable="true">${icon("GripVertical", 15)}<span class="cli ${agent}">${icon("Prompt", 15)}</span><b>${providers[agent]}</b><small class="live">Démarrage…</small><span class="space"></span><button class="icon speak" title="Dicter · Ctrl Espace" aria-label="Dicter">${icon("Mic", 15)}</button><button class="icon max" title="Agrandir ou réduire"></button><button class="icon close" title="Fermer le terminal">${icon("X", 15)}</button></div><div class="term"></div>`;
   const term = new Terminal({
     cursorBlink: true,
     scrollback: 3000,
@@ -686,6 +717,8 @@ async function launch(agent) {
   $("#panes").append(el);
   const s = { id, term, fit, el, agent, project, ready: false };
   sessions.push(s);
+  el.querySelector(".speak").onclick = () =>
+    voice(s, { show, modal, invoke, notice, saved, save }).catch(notice);
   term.open(el.querySelector(".term"));
   layout();
   fit.fit();
@@ -707,6 +740,13 @@ async function launch(agent) {
     invoke("input", { id, data }).catch(notice);
   });
   term.attachCustomKeyEventHandler((e) => {
+    if (e.ctrlKey && e.code === "Space") {
+      if (e.type === "keydown" && !e.repeat && !modal.open && !approval.open) {
+        e.preventDefault();
+        el.querySelector(".speak").click();
+      }
+      return false;
+    }
     if (
       e.type === "keydown" &&
       e.ctrlKey &&
@@ -995,6 +1035,7 @@ async function go(next) {
   maxId = "";
   if (page === "home") home();
   else if (page === "setup") setup();
+  else if (page === "versions") vault.page(project);
   else if (page === "connect") connect();
   else if (page === "agents") {
     layout();
@@ -1305,7 +1346,7 @@ document.addEventListener("click", async (e) => {
   }
 });
 document.addEventListener("keydown", (e) => {
-  if (page === "setup" || approval.open || pairing) return;
+  if (page === "setup" || approval.open || pairing || modal.open) return;
   if (e.ctrlKey && e.key.toLowerCase() === "k" && !e.target.closest(".term")) {
     e.preventDefault();
     search();
@@ -1369,6 +1410,7 @@ async function boot() {
       await Promise.all([detect(), verifyPlugin(), poll()]);
     }
     timer = setInterval(() => {
+      vault.tick().catch(notice);
       if (
         connected.running ||
         (!document.hidden && ["game", "home", "connect"].includes(page))

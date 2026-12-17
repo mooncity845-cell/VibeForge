@@ -579,7 +579,13 @@ fn wav(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
     }
     pack_wave(pcm, dur, sr, bpm, preset)
 }
-fn pack_wave(pcm: Vec<u8>, dur: f32, sr: u32, bpm: f32, preset: &str) -> Result<(Vec<u8>, Value)> {
+pub(crate) fn pack_wave(
+    pcm: Vec<u8>,
+    dur: f32,
+    sr: u32,
+    bpm: f32,
+    preset: &str,
+) -> Result<(Vec<u8>, Value)> {
     let mut out = b"RIFF".to_vec();
     out.extend(((36 + pcm.len()) as u32).to_le_bytes());
     out.extend(b"WAVEfmt ");

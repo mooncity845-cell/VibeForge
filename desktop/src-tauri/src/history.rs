@@ -1,0 +1,366 @@
+//! Immutable, content-addressed snapshots. A shared vault is an explicit user choice.
+use crate::{
+    engine::{project, Result},
+    setup::valid_name,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{Read, Write},
+    path::Path,
+    time::SystemTime,
+};
+use uuid::Uuid;
+const MAX: u64 = 24 * 1024 * 1024;
+const TOTAL: u64 = 256 * 1024 * 1024;
+type Files = BTreeMap<String, String>;
+#[derive(Serialize, Deserialize)]
+struct Revision {
+    author: String,
+    time: u64,
+    files: Files,
+}
+fn hash(data: &[u8]) -> String {
+    Sha256::digest(data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+fn allowed(s: &str, script: bool) -> bool {
+    let s = s.to_ascii_lowercase();
+    let leaf = s.rsplit('/').next().unwrap_or("");
+    if s.split('/').any(|p| {
+        (!valid_name(p)
+            || p.starts_with('.')
+            || matches!(
+                p,
+                "node_modules" | "target" | "build" | "dist" | "vendor" | "packages" | "secrets"
+            ))
+            && !(p == ".vibeforge"
+                && s.starts_with(".vibeforge/assets/")
+                && s.matches('/').count() == 2)
+    }) {
+        return false;
+    }
+    if ["secret", "credential", "password", "token", "private_key"]
+        .iter()
+        .any(|k| leaf.contains(k))
+    {
+        return false;
+    }
+    if s.ends_with(".lua") || s.ends_with(".luau") {
+        return !s.starts_with('.');
+    }
+    !script
+        && ([
+            ".ts", ".tsx", ".glb", ".png", ".jpg", ".jpeg", ".wav", ".rbxm", ".rbxmx", ".rbxl",
+            ".rbxlx",
+        ]
+        .iter()
+        .any(|e| s.ends_with(e))
+            || s.ends_with(".project.json")
+            || s.starts_with(".vibeforge/assets/") && s.ends_with(".json"))
+}
+fn regular(p: &Path) -> Result<fs::Metadata> {
+    let m = fs::symlink_metadata(p).map_err(|_| format!("Indisponible · {}", p.display()))?;
+    if m.file_type().is_symlink() {
+        return Err("Lien symbolique refusé".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if m.file_attributes() & 0x400 != 0 && fs::read_link(p).is_ok() {
+            return Err("Jonction refusée".into());
+        }
+    }
+    Ok(m)
+}
+fn read(p: &Path, max: u64) -> Result<Vec<u8>> {
+    let m = regular(p)?;
+    if !m.is_file() || m.len() > max {
+        return Err(format!("Taille ou type refusé · {}", p.display()));
+    }
+    let mut buf = Vec::new();
+    fs::File::open(p)
+        .and_then(|f| f.take(max + 1).read_to_end(&mut buf))
+        .map_err(|e| e.to_string())?;
+    if buf.len() as u64 > max {
+        return Err("Fichier trop grand".into());
+    }
+    Ok(buf)
+}
+fn walk(root: &Path, rel: &str, script: bool, out: &mut Vec<String>) -> Result<()> {
+    if rel.matches('/').count() > 18 || out.len() > 4000 {
+        return Err("Projet trop grand".into());
+    }
+    for item in fs::read_dir(root.join(rel)).map_err(|e| e.to_string())? {
+        let entry = item.map_err(|e| e.to_string())?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        let sub = if rel.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel}/{name}")
+        };
+        let Ok(m) = regular(&entry.path()) else {
+            if entry.file_type().is_ok_and(|t| t.is_symlink()) {
+                continue;
+            }
+            return Err("Fichier inaccessible".into());
+        };
+        if m.is_dir() {
+            if (!script && matches!(sub.as_str(), ".vibeforge" | ".vibeforge/assets"))
+                || (!sub.starts_with('.') && allowed(&format!("{sub}/a.lua"), true))
+            {
+                walk(root, &sub, script, out)?
+            }
+        } else if m.is_file() && allowed(&sub, script) {
+            out.push(sub);
+            if out.len() > 4000 {
+                return Err("Plus de 4 000 fichiers".into());
+            }
+        }
+    }
+    Ok(())
+}
+fn store(dir: &Path, key: &str, data: &[u8]) -> Result<()> {
+    let path = dir.join(key);
+    if path.exists() {
+        if read(&path, MAX)? == data {
+            return Ok(());
+        }
+        return Err("Conflit de contenu".into());
+    }
+    let tmp = dir.join(format!(".{}.tmp", Uuid::new_v4()));
+    let result = (|| {
+        let mut f = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result.map_err(|e: std::io::Error| e.to_string())
+}
+fn snapshot(root: &Path, dir: &Path, author: &str) -> Result<Value> {
+    let mut files = Files::new();
+    let mut total = 0;
+    let mut paths = Vec::new();
+    walk(root, "", false, &mut paths)?;
+    for path in paths {
+        let bytes = read(&root.join(&path), MAX)?;
+        total += bytes.len() as u64;
+        if total > TOTAL {
+            return Err("Version supérieure à 256 Mo".into());
+        }
+        let key = hash(&bytes);
+        let blob = dir.join(&key);
+        if !blob.exists() || regular(&blob)?.len() != bytes.len() as u64 {
+            store(dir, &key, &bytes)?
+        }
+        files.insert(path, key);
+    }
+    if files.is_empty() {
+        return Ok(json!({"empty":true}));
+    }
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let author = author.trim().chars().take(40).collect::<String>();
+    let previous = list(dir)?.into_iter().find(|r| r.1.author == author);
+    if let Some((id, r)) = previous {
+        if r.files == files {
+            return Ok(json!({"id":id,"unchanged":true}));
+        }
+    }
+    let v = Revision {
+        files,
+        time: now,
+        author,
+    };
+    let raw = serde_json::to_vec(&v).map_err(|e| e.to_string())?;
+    if raw.len() > 2_000_000 {
+        return Err("Index trop long".into());
+    }
+    let id = hash(&raw);
+    store(dir, &format!("{id}.vf"), &raw)?;
+    Ok(json!({"id":id,"count":v.files.len(),"bytes":total}))
+}
+fn valid_id(id: &str) -> bool {
+    id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit())
+}
+fn get(dir: &Path, id: &str) -> Result<Revision> {
+    if !valid_id(id) {
+        return Err("Identifiant invalide".into());
+    }
+    let data = read(&dir.join(format!("{id}.vf")), 2_000_000)?;
+    if hash(&data) != id {
+        return Err("Index altéré".into());
+    }
+    let rev: Revision = serde_json::from_slice(&data).map_err(|_| "Version invalide")?;
+    if rev.files.len() > 4000
+        || rev
+            .files
+            .iter()
+            .any(|(path, key)| !valid_id(key) || !allowed(path, false))
+    {
+        return Err("Chemin de restauration refusé".into());
+    }
+    Ok(rev)
+}
+fn list(dir: &Path) -> Result<Vec<(String, Revision)>> {
+    let mut revs = Vec::new();
+    for ent in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        let name = ent.file_name();
+        if let Some(id) = name
+            .to_str()
+            .and_then(|s| s.strip_suffix(".vf"))
+            .filter(|id| valid_id(id))
+        {
+            if let Ok(v) = get(dir, id) {
+                revs.push((id.to_string(), v))
+            }
+        }
+    }
+    revs.sort_by_key(|r| std::cmp::Reverse(r.1.time));
+    Ok(revs)
+}
+fn restore(dir: &Path, id: &str, parent: &Path) -> Result<Value> {
+    let ver = get(dir, id)?;
+    let name = format!(
+        "Version-{}-{}",
+        &id[..8],
+        &Uuid::new_v4().simple().to_string()[..6]
+    );
+    let dest = parent.join(&name);
+    let mut total = 0;
+    fs::create_dir(&dest).map_err(|e| e.to_string())?;
+    let result = (|| -> Result<()> {
+        for (rel, key) in ver.files {
+            let bytes = read(&dir.join(&key), MAX)?;
+            total += bytes.len() as u64;
+            if hash(&bytes) != key || total > TOTAL {
+                return Err("Version incomplète ou endommagée".into());
+            }
+            let target = dest.join(rel);
+            fs::create_dir_all(target.parent().unwrap()).map_err(|e| e.to_string())?;
+            fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(target)
+                .and_then(|mut f| f.write_all(&bytes))
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        let _ = fs::remove_dir_all(&dest);
+        return Err(e);
+    }
+    Ok(json!({"name":name}))
+}
+pub fn run(root: &str, opts: Value) -> Result<Value> {
+    let root = project(root)?;
+    let op = opts["op"].as_str().unwrap_or("");
+    if op == "scan" {
+        let mut paths = vec![];
+        let mut files = Files::new();
+        let mut total = 0;
+        walk(&root, "", true, &mut paths)?;
+        for rel in paths {
+            let src = read(&root.join(&rel), 100_000)?;
+            total += src.len();
+            if total > 4_000_000 {
+                return Err("Plus de 4 Mo de code à synchroniser".into());
+            }
+            files.insert(rel, String::from_utf8(src).map_err(|_| "UTF-8 requis")?);
+        }
+        return Ok(json!(files));
+    }
+    let dir = if let Some(v) = opts["vault"].as_str().filter(|v| !v.is_empty()) {
+        project(v)?.join("VibeForge.versions")
+    } else {
+        dirs::data_local_dir()
+            .ok_or("Profil introuvable")?
+            .join("VibeForge2")
+            .join("versions")
+            .join(hash(root.to_string_lossy().as_bytes()))
+    };
+    if dir.starts_with(&root) || root.starts_with(&dir) {
+        return Err("Place l’historique hors du projet".into());
+    }
+    if !dir.exists() && op == "list" {
+        return Ok(json!([]));
+    }
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    regular(&dir)?;
+    let id = opts["id"].as_str().unwrap_or("");
+    match op{
+ "save"=>snapshot(&root,&dir,opts["author"].as_str().unwrap_or("Moi")),
+ "list"=>Ok(Value::Array(list(&dir)?.iter().take(100).map(|(id,r)|json!({"id":id,"time":r.time,"author":r.author,"count":r.files.len()})).collect())),
+ "restore"=>{let parent=project(opts["parent"].as_str().ok_or("Dossier requis")?)?;if parent.starts_with(&root)||parent.starts_with(&dir){return Err("Choisis un dossier hors du projet et de l’historique".into())}restore(&dir,id,&parent)},
+ "diff"=>{let v=get(&dir,id)?;let mut files=vec![];walk(&root,"",false,&mut files)?;
+ let mut delta=vec![];
+ for (file,key) in &v.files{let path=root.join(file);let kind=if !files.contains(file){"+"}else if hash(&read(&path,MAX)?)!=*key{"~"}else{continue};delta.push(format!("{kind} {file}"))}
+ for f in files{if !v.files.contains_key(&f){delta.push(format!("- {f}"))}}
+ Ok(json!(delta))},
+ _=>Err("Commande inconnue".into())
+ }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shared_versions_are_immutable() {
+        let p = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let a = p.join("A");
+        let b = p.join("B");
+        for d in [&a, &b] {
+            fs::create_dir_all(d).unwrap()
+        }
+        let api = |root: &Path, mut o: Value| {
+            o["vault"] = json!(p);
+            run(root.to_str().unwrap(), o)
+        };
+        fs::write(a.join("test.luau"), "print(1)").unwrap();
+        fs::write(a.join(".env"), "x").unwrap();
+        let s = api(&a, json!({"op":"save","author":"Ana"})).unwrap();
+        let id = &s["id"];
+        assert_eq!(s["count"], 1);
+        assert_eq!(
+            api(&a, json!({"op":"save","author":"Ana"})).unwrap()["unchanged"],
+            true
+        );
+        fs::write(a.join("test.luau"), "print(2)").unwrap();
+        assert_eq!(
+            api(&b, json!({"op":"diff","id":id})).unwrap()[0],
+            "+ test.luau"
+        );
+        let dest = api(&b, json!({"op":"restore","id":id,"parent":p})).unwrap();
+        assert_eq!(
+            fs::read_to_string(p.join(dest["name"].as_str().unwrap()).join("test.luau")).unwrap(),
+            "print(1)"
+        );
+        assert_eq!(fs::read_to_string(a.join("test.luau")).unwrap(), "print(2)");
+        assert!(
+            !allowed("../x.lua", false)
+                && !allowed("c:/x.luau", false)
+                && !allowed("secrets.lua", false)
+        );
+        fs::write(
+            p.join("VibeForge.versions").join(hash(b"print(1)")),
+            "modified",
+        )
+        .unwrap();
+        assert!(api(&b, json!({"op":"restore","id":id,"parent":p})).is_err());
+        fs::remove_dir_all(p).unwrap()
+    }
+}

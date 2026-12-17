@@ -471,7 +471,8 @@
                   "cylinder",
                   "cone",
                   "mesh",
-                  "lathe"
+                  "lathe",
+                  "tube"
                 ]
               },
               "size": {
@@ -597,6 +598,26 @@
                 "minimum": 0,
                 "maximum": 490,
                 "description": "Box edge radius in metres. At most 49% of the shortest side. Rounded boxes cost 300 triangles."
+              },
+              "path": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": -500,
+                    "maximum": 500
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "minItems": 2,
+                "maxItems": 80
+              },
+              "radius": {
+                "type": "number",
+                "minimum": 0.002,
+                "maximum": 25
               }
             },
             "required": [
@@ -671,6 +692,51 @@
         "smoothNormals": {
           "type": "boolean",
           "description": "Smooth terrain lighting across adjacent cells. Default true."
+        },
+        "corridors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "points": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "minItems": 2,
+                "maxItems": 32
+              },
+              "width": {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 500
+              },
+              "feather": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 250
+              },
+              "level": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "required": [
+              "points"
+            ],
+            "description": "Carve rivers or level roads and plots along normalized XZ points. Width and feather in metres. Level fraction of height, default below water."
+          },
+          "minItems": 1,
+          "maxItems": 12
         }
       },
       "required": [],
@@ -783,6 +849,13 @@
                 "minimum": -180,
                 "maximum": 180,
                 "description": "Clockwise degrees around element centre"
+              },
+              "toggle": {
+                "type": "string",
+                "description": "Layer name this button shows or hides."
+              },
+              "hidden": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -896,6 +969,35 @@
             "smooth",
             "cubic"
           ]
+        },
+        "mirror": {
+          "type": "boolean"
+        },
+        "shortestArc": {
+          "type": "boolean"
+        },
+        "markers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "time": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 120
+              }
+            },
+            "required": [
+              "time",
+              "name"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 24
         }
       },
       "required": [],
@@ -1043,6 +1145,31 @@
                 "minimum": 0,
                 "maximum": 1,
                 "description": "Peak opacity"
+              },
+              "spin": {
+                "type": "number",
+                "minimum": -720,
+                "maximum": 720
+              },
+              "stretch": {
+                "type": "number",
+                "minimum": -0.8,
+                "maximum": 3
+              },
+              "burst": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "offset": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4
+              },
+              "flash": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 5
               }
             },
             "required": [
@@ -1113,7 +1240,10 @@
                   "triangle",
                   "bell",
                   "noise",
-                  "square"
+                  "square",
+                  "pluck",
+                  "fm",
+                  "brass"
                 ]
               },
               "start": {
@@ -1167,6 +1297,11 @@
                 "minimum": 0.1,
                 "maximum": 20,
                 "description": "Modulation frequency in Hz"
+              },
+              "pan": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
               }
             },
             "required": [
@@ -1181,6 +1316,18 @@
           "minimum": 50,
           "maximum": 10000,
           "description": "Sweep the low pass filter to this frequency by the end"
+        },
+        "hd": {
+          "type": "boolean",
+          "description": "44.1 kHz instead of 22.05 kHz"
+        },
+        "stereo": {
+          "type": "boolean"
+        },
+        "room": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.88
         }
       },
       "required": [],
@@ -1245,7 +1392,10 @@
                   "triangle",
                   "bell",
                   "noise",
-                  "square"
+                  "square",
+                  "pluck",
+                  "fm",
+                  "brass"
                 ]
               },
               "start": {
@@ -1299,6 +1449,11 @@
                 "minimum": 0.1,
                 "maximum": 20,
                 "description": "Modulation frequency in Hz"
+              },
+              "pan": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
               }
             },
             "required": [
@@ -1315,6 +1470,18 @@
           "minimum": 50,
           "maximum": 10000,
           "description": "Sweep the low pass filter to this frequency by the end"
+        },
+        "hd": {
+          "type": "boolean",
+          "description": "44.1 kHz instead of 22.05 kHz"
+        },
+        "stereo": {
+          "type": "boolean"
+        },
+        "room": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.88
         }
       },
       "required": [],
@@ -1401,6 +1568,25 @@
       "readOnlyHint": false,
       "destructiveHint": false,
       "openWorldHint": true
+    }
+  },
+  {
+    "name": "studio_native",
+    "description": "Use the local official Studio MCP server. Call discover to get supported schemas, then list_roblox_studios. Pass studio_id inside arguments for all other tools. Requires consent before each call. Generators may consume provider quota.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tool": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "tool"
+      ]
     }
   }
 ]
