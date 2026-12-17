@@ -1022,7 +1022,7 @@ function search() {
 }
 async function go(next) {
   if (!project && next === "agents") next = "home";
-  if (!project && next === "assets" && !(await choose(true))) return;
+  if (!project && ["versions","assets"].includes(next) && !(await choose(true))) return;
   dispose();
   dispose = () => {};
   generation++;
@@ -1388,7 +1388,8 @@ async function boot() {
         mounted &&
         clis.length === 6 &&
         all(".checklist>div").length === 4 &&
-        all(".switch button").length === 2;
+        all(".switch button").length === 3 &&
+        !!$(".switch [data-page=versions]");
       await go("home");
       search();
       const enter = new KeyboardEvent("keydown", {

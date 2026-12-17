@@ -6,8 +6,11 @@ $stage = Join-Path (Get-Location) ([guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $stage | Out-Null
 try {
     function Save-VerifiedFile($url,$file,$hash) {
-        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $file -TimeoutSec 300
-        if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $hash) { throw 'SHA-256' }
+        $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+        if ($url.StartsWith('https://huggingface.co/')) { $url += '&vf=' + [guid]::NewGuid().ToString() }
+        & $curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 20 --max-time 180 --output $file $url
+        if ($LASTEXITCODE -ne 0) { throw ('Download error ' + $LASTEXITCODE + ' ' + [IO.Path]::GetFileName($file)) }
+        if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $hash) { throw ('SHA-256 mismatch ' + [IO.Path]::GetFileName($file)) }
     }
     $zip = Join-Path $stage 'whisper.zip'
     $model = Join-Path $stage 'ggml-tiny.bin'

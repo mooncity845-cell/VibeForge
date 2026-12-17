@@ -43,9 +43,12 @@ pub fn run(action: &str, lang: &str, pcm: &str) -> Result<Value> {
                 "-Command",
                 include_str!("voice.ps1"),
             ]))
-            .status()
+            .stderr(Stdio::piped())
+            .output()
             .map_err(|e| e.to_string())?;
-            if !status.success() || !ready() {
+            #[cfg(test)]
+            eprintln!("{}", String::from_utf8_lossy(&status.stderr));
+            if !status.status.success() || !ready() {
                 return Err("Installation impossible. Vérifie l’accès à GitHub et Hugging Face et l’espace disque.".into());
             }
             return Ok(json!(true));
