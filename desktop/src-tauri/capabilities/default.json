@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desktop",
+  "description": "Allow the main window to use the native file chooser and application events.",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:allow-open"]
+}

@@ -1,0 +1,50 @@
+name: VibeForge 2 • Windows
+on:
+  push:
+    branches: [v2]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "desktop/src-tauri -> target"
+          cache-on-failure: true
+      - run: npm ci --no-fund --no-audit
+      - run: node studio/package.cjs
+      - name: Native engines and Studio tests
+        run: cargo test --locked --release --manifest-path src-tauri/Cargo.toml
+      - name: WebView and controls
+        if: hashFiles('desktop/src/main.js') != ''
+        run: npm test
+      - name: Package native app
+        if: hashFiles('desktop/src/main.js') != ''
+        run: npm run tauri -- build --bundles nsis -- --locked
+      - name: Test Windows terminal, MCP pipes and WebView2
+        if: hashFiles('desktop/src/main.js') != ''
+        timeout-minutes: 3
+        run: node tests/windows.cjs
+      - name: Upload Windows installer
+        if: hashFiles('desktop/src/main.js') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: VibeForge-2-Windows-x64
+          path: desktop/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 30
+

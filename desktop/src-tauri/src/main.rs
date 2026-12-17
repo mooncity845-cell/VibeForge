@@ -1,0 +1,146 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod engine;
+mod mcp;
+mod sync;
+mod terminal;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use engine::Result as VfResult;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use tauri::Manager;
+type SyncState = Arc<sync::Bridge>;
+#[tauri::command]
+fn plugin() -> VfResult<String> {
+    sync::install()
+}
+#[tauri::command]
+fn server(state: tauri::State<SyncState>, enabled: bool) -> VfResult<Value> {
+    state.toggle(enabled)?;
+    Ok(state.status())
+}
+#[tauri::command]
+fn status(state: tauri::State<SyncState>) -> Value {
+    state.status()
+}
+#[tauri::command]
+fn assets(project: String) -> VfResult<Vec<engine::Asset>> {
+    engine::assets(&project)
+}
+#[tauri::command]
+async fn generate(project: String, kind: String, options: Value) -> VfResult<engine::Asset> {
+    tauri::async_runtime::spawn_blocking(move || engine::generate(&project, &kind, options))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn read_asset(project: String, id: String) -> VfResult<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        engine::asset_bytes(&project, &id).map(|b| STANDARD.encode(b))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn folder(project: String) -> VfResult<()> {
+    let path = engine::asset_dir(&project)?;
+    std::process::Command::new("explorer.exe")
+        .arg(path)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+#[tauri::command]
+async fn studio(
+    state: tauri::State<'_, SyncState>,
+    project: String,
+    action: String,
+    options: Value,
+) -> VfResult<Value> {
+    let bridge = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if action == "insert_asset" {
+            let (name, payload) =
+                mcp::insert_data(&project, options["id"].as_str().ok_or("ID requis")?)?;
+            bridge.send(name, payload)
+        } else if matches!(
+            action.as_str(),
+            "inspect_scene" | "audit_scene" | "create_road" | "create_building"
+        ) {
+            bridge.send(&action, options)
+        } else {
+            Err("Action non autorisée".into())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn smoke_done(app: tauri::AppHandle, ready: bool) {
+    if std::env::args().nth(1).as_deref() == Some("--smoke") {
+        app.exit(if ready { 0 } else { 2 })
+    }
+}
+fn main() {
+    let args = std::env::args().collect::<Vec<_>>();
+    if args.get(1).map(String::as_str) == Some("--mcp") {
+        if let Some(path) = args.get(2) {
+            if engine::project(path).is_ok() {
+                mcp::serve(path);
+                return;
+            }
+        }
+        std::process::exit(2)
+    }
+    #[cfg(windows)]
+    if args.get(1).map(String::as_str) == Some("--test-pty") {
+        if terminal::smoke().is_err() {
+            std::process::exit(3)
+        }
+        return;
+    }
+    let smoke = args.get(1).map(String::as_str) == Some("--smoke");
+    tauri::Builder::default()
+        .manage(terminal::Sessions::default())
+        .manage(Arc::new(sync::Bridge::default()))
+        .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            if smoke {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                    handle.exit(4);
+                });
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            terminal::detect,
+            terminal::launch,
+            terminal::input,
+            terminal::kill,
+            terminal::resize,
+            terminal::configure,
+            plugin,
+            server,
+            status,
+            generate,
+            assets,
+            read_asset,
+            folder,
+            studio,
+            smoke_done,
+            runtime
+        ])
+        .on_window_event(|w, e| {
+            if let tauri::WindowEvent::Destroyed = e {
+                w.state::<terminal::Sessions>().close();
+                let _ = w.state::<SyncState>().toggle(false);
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("Démarrage de VibeForge");
+}
+#[tauri::command]
+fn runtime() -> Value {
+    json!({"smoke":std::env::args().nth(1).as_deref()==Some("--smoke"),"version":env!("CARGO_PKG_VERSION")})
+}
