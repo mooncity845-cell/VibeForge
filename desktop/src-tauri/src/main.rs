@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod cloud;
 mod engine;
 mod mcp;
+mod profile;
 mod setup;
 mod sync;
 mod terminal;
@@ -79,7 +81,12 @@ async fn read_asset(project: String, id: String) -> VfResult<tauri::ipc::Respons
 }
 #[tauri::command]
 fn folder(project: String) -> VfResult<()> {
-    let path = engine::asset_dir(&project)?;
+    let root = engine::project(&project)?;
+    let path = if root.join(".vibeforge").join("assets").exists() {
+        engine::asset_dir(&project)?
+    } else {
+        root
+    };
     std::process::Command::new("explorer.exe")
         .arg(path)
         .spawn()
@@ -162,6 +169,9 @@ fn main() {
             status,
             studio_open,
             studio_install,
+            link_profile,
+            cancel_profile,
+            answer_request,
             test_studio_mcp,
             create_project,
             check_project,
@@ -183,7 +193,7 @@ fn main() {
 }
 #[tauri::command]
 fn runtime() -> Value {
-    json!({"smoke":std::env::args().nth(1).as_deref()==Some("--smoke"),"version":env!("CARGO_PKG_VERSION")})
+    json!({"webLogin":profile::configured().is_some(),"smoke":std::env::args().nth(1).as_deref()==Some("--smoke"),"version":env!("CARGO_PKG_VERSION")})
 }
 
 #[tauri::command]
@@ -203,4 +213,21 @@ async fn create_project(parent: String, name: String) -> VfResult<String> {
 #[tauri::command]
 async fn check_project(project: String) -> VfResult<()> {
     engine::project(&project).map(|_| ())
+}
+
+#[tauri::command]
+async fn link_profile(web: bool, client_id: String, read: bool, upload: bool) -> VfResult<Value> {
+    let n = profile::begin();
+    tauri::async_runtime::spawn_blocking(move || profile::link(web, n, client_id, read, upload))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn cancel_profile() {
+    profile::cancel()
+}
+
+#[tauri::command]
+fn answer_request(state: tauri::State<SyncState>, id: String, allow: bool) -> VfResult<()> {
+    state.answer(&id, allow)
 }

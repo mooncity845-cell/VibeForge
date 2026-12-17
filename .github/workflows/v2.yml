@@ -8,6 +8,8 @@ permissions:
 jobs:
   desktop:
     runs-on: windows-latest
+    env:
+      ROBLOX_CLIENT_ID: ${{ vars.ROBLOX_CLIENT_ID }}
     timeout-minutes: 40
     defaults:
       run:

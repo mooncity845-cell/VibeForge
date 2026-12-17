@@ -1,3 +1,4 @@
+import { art, coverKey } from "./covers.js";
 import logoURL from "../src-tauri/icons/icon.png";
 import "./style.css";
 import "@xterm/xterm/css/xterm.css";
@@ -34,6 +35,11 @@ import {
   Radio,
   Layers,
   ArrowUpRight,
+  Ellipsis,
+  UserRound,
+  List,
+  LayoutGrid,
+  Pin,
 } from "lucide";
 import { providers, modes, escapeText as esc, basename } from "./catalog.js";
 const icons = {
@@ -63,6 +69,11 @@ const icons = {
   Radio,
   Layers,
   ArrowUpRight,
+  Ellipsis,
+  UserRound,
+  List,
+  LayoutGrid,
+  Pin,
 };
 const icon = (k, s = 16) =>
   createElement(icons[k], {
@@ -114,7 +125,7 @@ let installation = {},
 $("#app").innerHTML = `<header>
 <button class="brand" data-do="home" title="VibeForge · Accueil">${logo} Accueil</button><div class="tabs"></div>${btn("create", "Plus", "Nouveau projet")}
 <span class="space"></span><button class="search" data-do="find">${icon("Search", 14)} Aller à… <kbd>Ctrl K</kbd></button>
-<button class="sync" data-page="game"><i class="led"></i><span>Détection…</span></button>${btn("settings", "Settings2", "Paramètres")}</header>
+<button class="sync" data-page="game"><i class="led"></i><span>Détection…</span></button>${btn("settings", "Settings2", "Paramètres")}<button class="account" id="account" data-do="account"></button></header>
 <nav class="line" hidden><span id="sessionCount"></span><div class="switch">${Object.entries(
   views,
 )
@@ -154,21 +165,212 @@ function show(title, html) {
 const activeFor = (p) =>
   sessions.filter((s) => s.project === p && !s.ended).length;
 const keyOf = (p) => p.toLowerCase().replaceAll("/", "\\").replace(/\\+$/, "");
-const projectList = () => [...new Set([...recent, ...projects])];
+const prefs = saved("covers") || {};
+const pins = new Set(saved("pins") || []);
+let compact = !!saved("compact");
+const projectList = () =>
+  [...new Set([...recent, ...projects])].sort(
+    (a, b) => Number(pins.has(b)) - Number(pins.has(a)),
+  );
 function badge(p) {
-  let seed = 0;
-  for (const c of basename(p)) seed = (seed * 31 + c.codePointAt(0)) >>> 0;
-  const name = basename(p);
-  const i = [
-    /île|island|terrain|forest|montagne/i,
-    /ville|city|rp\b|maison|build/i,
-    /cosmo|nuit|horizon|space/i,
-    /circuit|course|obby|race/i,
-    /rescue|secours|police|héli/i,
-  ].findIndex((re) => re.test(name));
-  const style = i < 0 ? (seed ^ (seed >>> 16)) >>> 0 : i;
-  return `<span class="badge" style="--h:${[160, 26, 252, 205, 340][style % 5]}">${icon(["Mountain", "Box", "Sparkles", "Gamepad2", "Layers"][style % 5], 21)}</span>`;
+  const key = prefs[p] || coverKey(basename(p));
+  return `<img class="badge" alt="" src="${art[key][2]}">`;
 }
+function personalize(p) {
+  const key = prefs[p] || coverKey(basename(p));
+  show(
+    "Personnaliser le projet",
+    `<div class="identity line">${badge(p)}<div class="copy"><b>${esc(basename(p))}</b><p>${esc(p)}</p></div></div>
+ <h3>Icône du projet</h3><div class="swatches">${Object.entries(art)
+   .map(
+     ([id, [label, , src]]) =>
+       `<button data-art="${id}" aria-label="${label}" title="${label}" aria-pressed="${key === id}"><img class="badge" src="${src}" alt=""></button>`,
+   )
+   .join("")}</div>
+ <div class="choices"><button id="pin">${icon("Pin")} ${pins.has(p) ? "Désépingler" : "Épingler en premier"}</button><button id="forget">${icon("X")} Retirer de l’accueil</button></div>`,
+  );
+  all("[data-art]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        prefs[p] = b.dataset.art;
+        save("covers", prefs);
+        modal.close();
+        renderHeader();
+      }),
+  );
+  $("#pin").onclick = () => {
+    if (pins.has(p)) pins.delete(p);
+    else pins.add(p);
+    save("pins", [...pins]);
+    modal.close();
+    renderHeader();
+  };
+  $("#forget").onclick = () => {
+    modal.close();
+    closeTab(p, true);
+  };
+}
+const folderArt = `<svg class="folderArt" viewBox="0 0 160 112" fill="none" aria-hidden="true">
+<defs><linearGradient id="back" x2=".8" y2="1"><stop stop-color="#bfb1ff"/><stop offset="1" stop-color="#5035a6"/></linearGradient><linearGradient id="face" x2=".25" y2="1"><stop stop-color="#c5bfff"/><stop offset="1" stop-color="#806de0"/></linearGradient></defs>
+<ellipse cx="79" cy="92" rx="45" ry="5" fill="#060610" opacity=".38"/>
+<g transform="rotate(-7 80 53)"><path d="M37 33Q37 26 44 26H67L76 35H113Q120 35 120 42V82Q120 89 113 89H44Q37 89 37 82Z" fill="url(#back)" stroke="#c0abfa"/>
+<rect x="50" y="33" width="57" height="42" rx="4" fill="#e9e9ff" transform="rotate(13 78 54)"/>
+<path d="M42 53Q42 47 49 47H121Q128 47 125 55L120 84Q119 90 112 90H48Q42 90 42 84Z" fill="url(#face)" stroke="#d0cafa"/>
+<path d="M82 61V76M74.5 68.5H89.5" stroke="white" stroke-width="3" stroke-linecap="round"/></g>
+<path d="M125 10Q126 21 135 22Q126 23 125 33Q124 23 115 22Q124 21 125 10M24 50Q24 56 31 57Q24 58 24 65Q23 58 17 57Q23 56 24 50" fill="#b9a2ff"/></svg>`;
+
+let profile = null,
+  hasClient = false,
+  pairing = false,
+  expiry = 0,
+  attempt = 0;
+function avatar() {
+  const fallback = profile
+    ? esc(Array.from(profile.display)[0])
+    : icon("UserRound", 16);
+  const src = profile?.avatar;
+  return `<span class="avatar">${fallback}${src && /^https:\/\/[a-z0-9.-]+\.rbxcdn\.com\//i.test(src) ? `<img referrerpolicy="no-referrer" alt="" src="${esc(src)}">` : ""}</span>`;
+}
+function profileBadge() {
+  const button = $("#account");
+  button.innerHTML =
+    avatar() + `<span>${profile ? esc(profile.display) : "Connexion"}</span>`;
+  button.title = profile ? "@" + profile.username : "Compte Roblox";
+}
+document.addEventListener(
+  "error",
+  (e) => {
+    if (e.target.matches?.(".avatar img")) e.target.remove();
+  },
+  true,
+);
+function account() {
+  if (profile) {
+    const rights =
+      profile.source === "web"
+        ? ["Profil", profile.read && "Lecture", profile.upload && "Import"]
+            .filter(Boolean)
+            .join(" · ")
+        : "Profil via Studio";
+    show(
+      "Compte Roblox",
+      `<div class="identity line">${avatar()}<div><b>${esc(profile.display)}</b><p>@${esc(profile.username)} · ${esc(profile.id)}</p></div></div>
+ <div class="checks"><div>Accès<span>${rights}</span></div><div>Serveur local<span>${connected.running ? "Actif" : "Arrêté"}</span></div></div>
+ <p>${profile.source === "studio" ? "Pour autoriser tes agents à lire tes expériences ou à importer des fichiers, connecte-toi par navigateur." : "Chaque requête Open Cloud nécessite ta confirmation. Active le serveur local pour que les agents puissent envoyer une demande."}</p>
+ <div class="line"><button class="secondary" data-do="logout">Déconnecter</button><button class="primary" data-do="auth">Gérer les accès</button></div><button data-do="bridge">${icon("Radio")} Serveur et scène</button>`,
+    );
+  } else auth();
+}
+function auth() {
+  show(
+    "Compte Roblox",
+    `<div class="accountIntro"><div class="heroicon">${icon("UserRound", 25)}</div><h2>Connecter Roblox</h2><p>Choisis les droits de ton agent. Tu confirmeras chaque demande dans VibeForge.</p></div>
+ <div class="rights">
+ <label><input id="allowRead" type="checkbox" ${profile?.read ? "checked" : ""}><span>Lire les expériences et les créations<small>Consulter leurs informations par identifiant.</small></span></label>
+ <label><input id="allowUpload" type="checkbox" ${profile?.upload ? "checked" : ""}><span>Importer des créations<small>Modèles GLB, images PNG ou JPEG et sons WAV.</small></span></label></div>
+ ${hasClient ? "" : `<details class="config"><summary>Configurer la connexion web</summary><label>Client ID public de VibeForge<input id="client" inputmode="numeric" maxlength="40" placeholder="Identifiant de l’application OAuth" value="${esc(saved("client") || "")}"></label><p>Utilise uniquement le Client ID de ton application Roblox, jamais son secret. Redirection à enregistrer</p><code>http://localhost:49175/oauth/callback</code></details><small id="clientHint">Le Client ID de VibeForge est nécessaire pour le navigateur.</small>`}
+ <button id="webLink" data-do="web" class="primary wide">Continuer avec Roblox ${icon("ArrowUpRight", 15)}</button>
+ <button data-do="link" class="wide secondary">Associer via Studio · profil seul</button>`,
+  );
+  const validate = () =>
+    ($("#webLink").disabled =
+      !hasClient && !/^\d{1,40}$/.test($("#client").value.trim()));
+  if ($("#client")) $("#client").oninput = validate;
+  validate();
+}
+async function logout() {
+  ++attempt;
+  clearTimeout(expiry);
+  profile = null;
+  profileBadge();
+  pairing = false;
+  await invoke("cancel_profile");
+}
+async function linkProfile(web) {
+  if (pairing) return;
+  const clientId = web ? $("#client")?.value.trim() || "" : "";
+  const read = web && $("#allowRead").checked,
+    upload = web && $("#allowUpload").checked;
+  if (clientId) save("client", clientId);
+  const ticket = ++attempt;
+  pairing = true;
+  clearTimeout(expiry);
+  profile = null;
+  profileBadge();
+  show(
+    "Compte Roblox",
+    `<div id="pairing" class="accountIntro"><div class="heroicon spinning">${icon("RefreshCw", 22)}</div><h2>${web ? "Autorisation en attente" : "Associer via Studio"}</h2><p>${web ? "Vérifie le nom de l’application et les accès sur le site officiel de Roblox." : "Dans Roblox Studio, ouvre une scène, puis choisis Plugins → Sync V2 → Associer mon profil. Autorise la requête locale si Studio te le demande."}</p><p>${web ? "Reviens ici après la connexion." : "Relance Studio si le bouton manque. Seuls ton identifiant, ton pseudo et ton avatar seront utilisés."}</p><button class="secondary wide" data-do="dismiss">Annuler</button></div>`,
+  );
+  try {
+    const next = await invoke("link_profile", { web, clientId, read, upload });
+    if (ticket !== attempt || !modal.open) return;
+    profile = next;
+    if (next.lifetime)
+      expiry = setTimeout(() => {
+        logout().catch(notice);
+        notice("Session Roblox expirée. Reconnecte-toi.");
+      }, next.lifetime * 1000);
+    profileBadge();
+    account();
+  } catch (e) {
+    if (ticket === attempt && modal.open) {
+      auth();
+      notice(e);
+    }
+  } finally {
+    if (ticket === attempt) pairing = false;
+  }
+}
+modal.addEventListener("close", () => {
+  if (pairing && !modal.open) logout().catch(notice);
+});
+const approval = document.createElement("dialog");
+approval.id = "approval";
+document.body.append(approval);
+let requestId = "",
+  answered = "";
+function confirmPending() {
+  const p = connected.pending;
+  if (!p || answered === p.id) {
+    if (approval.open) approval.close();
+    requestId = "";
+    if (!p) answered = "";
+    return;
+  }
+  if (requestId === p.id || modal.open) return;
+  requestId = p.id;
+  const d = p.details,
+    studio = d.action === "studio",
+    reading = d.action === "read";
+  const label = studio
+    ? "Modifier cette scène ?"
+    : reading
+      ? "Autoriser la lecture ?"
+      : "Envoyer sur Roblox ?";
+  const details = studio
+    ? `<details><summary>Voir les paramètres</summary><pre>${esc(JSON.stringify(d.args, null, 2))}</pre></details>`
+    : `<p class="filePath">${esc(d.path)}</p>`;
+  approval.innerHTML = `<h2>${label}</h2><p>${studio ? "Scène" : "Compte"} · <b>${esc(d.target)}</b></p><strong dir="auto">${esc(d.title)}</strong>${d.bytes ? `<p>${esc(d.kind)} · ${(d.bytes / 1024).toFixed(1)} Ko</p>` : ""}${details}<p>${studio ? "Cette action modifiera la scène ouverte dans Studio." : reading ? "L’agent recevra les informations renvoyées par Roblox." : "Le fichier sera envoyé sur le compte indiqué. Les limites et la modération Roblox s’appliquent."}</p><div class="line"><button autofocus class="secondary" id="deny">Refuser</button><button class="primary" id="accept">${reading ? "Lire" : studio ? "Modifier" : "Envoyer"} une fois</button></div>`;
+  const answer = async (allow) => {
+    if (requestId !== p.id) return;
+    answered = p.id;
+    requestId = "";
+    approval.close();
+    try {
+      await invoke("answer_request", { id: p.id, allow });
+    } catch (e) {
+      notice(e);
+    }
+  };
+  $("#deny").onclick = () => answer(false);
+  $("#accept").onclick = () => answer(true);
+  approval.oncancel = (e) => {
+    e.preventDefault();
+    answer(false);
+  };
+  approval.showModal();
+}
+
 function renderHeader() {
   $("nav").hidden = !project || ["settings", "setup"].includes(page);
   $(".brand").classList.toggle("chosen", page === "home");
@@ -214,31 +416,41 @@ function renderEmpty() {
 }
 function home() {
   $("#other").innerHTML = `<div class="hub">
-    <div class="banner line"><div class="tile">${icon("Box", 22)}</div><div class="copy"><small>Roblox Studio</small><b id="bannerTitle"></b><p id="bannerInfo"></p></div><span class="space"></span><button class="secondary" data-page="game" id="manage"></button></div>
-    <div class="line tools"><h1>Projets</h1><span class="space"></span><button data-do="refresh">${icon("RefreshCw", 14)} Actualiser</button><button data-do="open">${icon("FolderOpen")} Ouvrir un dossier</button><button class="primary" data-do="create">${icon("Plus")} Nouveau projet</button></div>
-    <div id="cards"></div></div>`;
+ <div class="banner line"><div class="tile">${icon("PanelsTopLeft", 21)}</div><div class="copy"><small>Roblox Studio</small><b id="bannerTitle"></b><p id="bannerInfo"></p></div><span class="space"></span><button class="secondary" data-page="game" id="manage"></button></div>
+ <div class="line tools"><h1>Projets</h1><span class="space"></span>${btn("refresh", "RefreshCw", "Actualiser")}<button class="icon" data-do="view" id="view"></button><button data-do="open">${icon("FolderOpen")} Ouvrir un dossier</button><button class="primary" data-do="create">${icon("Plus")} Nouveau projet</button></div>
+ <div id="cards"></div></div>`;
   cards();
   updateStatus();
 }
 function cards() {
+  const list = projectList();
+  $("#view").hidden = !list.length;
+  $("#view").title = compact ? "Vue grille" : "Vue liste";
+  $("#view").setAttribute("aria-label", $("#view").title);
+  $("#view").innerHTML = icon(compact ? "LayoutGrid" : "List");
+  $("#cards").classList.toggle("compact", compact);
   $("#cards").innerHTML =
-    projectList()
+    list
       .map((p, i) => {
         const count = activeFor(p);
-        return `<div class="card"><button class="resume" data-recent="${i}" title="${esc(p)}">${badge(p)}<span class="copy"><b>${esc(basename(p))}</b><small class="${count ? "online" : ""}">${count ? count + (count === 1 ? " session active" : " sessions actives") : projects.includes(p) ? "Onglet ouvert" : "Projet local"}</small></span>${icon("ArrowUpRight", 15)}</button>
-    <div class="cardfoot"><small title="${esc(p)}">${esc(p)}</small><button class="icon" data-forget="${i}" title="Retirer des projets récents" aria-label="Retirer des projets récents">${icon("X", 13)}</button></div></div>`;
+        return `<div class="card"><button class="resume" data-recent="${i}" title="${esc(p)}">${badge(p)}<span class="copy"><b>${esc(basename(p))} ${pins.has(p) ? icon("Pin", 12) : ""}</b><small class="${count ? "online" : ""}">${count ? count + (count === 1 ? " session active" : " sessions actives") : projects.includes(p) ? "Onglet ouvert" : "Projet local"}</small></span><small class="location">${esc(p)}</small></button><button data-edit="${i}" class="icon" title="Personnaliser le projet" aria-label="Options de ${esc(basename(p))}">${icon("Ellipsis", 18)}</button></div>`;
       })
       .join("") ||
-    `<div class="blank"><div class="heroicon">${icon("FolderOpen", 27)}</div><h2>Ton premier projet</h2><p>Crée un dossier de travail ou ouvre celui de ton jeu.</p><button class="secondary" data-do="open">${icon("FolderOpen")} Ouvrir un dossier</button></div>`;
+    `<div class="blank"><button class="emptyaction" data-do="create" aria-label="Créer un projet">${folderArt}</button><h2>Aucun projet pour le moment</h2><p>Crée un projet vide ou ouvre un dossier existant.</p><button class="secondary" data-do="create">${icon("Plus")} Créer mon premier projet</button></div>`;
 }
+
 function closeTab(p, forget = false) {
   if (activeFor(p))
     return notice("Ferme d’abord les terminaux actifs de ce projet.");
   for (const s of sessions.filter((s) => s.project === p)) closeSession(s);
   projects = projects.filter((x) => x !== p);
   if (forget) {
+    pins.delete(p);
+    delete prefs[p];
+    save("pins", [...pins]);
+    save("covers", prefs);
     recent = recent.filter((x) => x !== p);
-    save("recent", recent);
+    save("recent4", recent);
   }
   if (project === p) {
     project = "";
@@ -292,7 +504,7 @@ async function switchProject(path, fast = false) {
   if (!existing) projects.push(p);
   project = p;
   recent = [p, ...recent.filter((x) => x !== p)].slice(0, 32);
-  save("recent", recent);
+  save("recent4", recent);
   maxId = "";
   activeAsset = null;
   await go(existing || fast ? "agents" : "connect");
@@ -457,7 +669,7 @@ async function launch(agent) {
     fontFamily: "Cascadia Mono, Consolas, monospace",
     lineHeight: 1.15,
     theme: {
-      background: "#191714",
+      background: "#101115",
       foreground: "#e1e6ed",
       cursor: "#86ebbc",
       selectionBackground: "#354d55",
@@ -692,7 +904,7 @@ function settings(tab = "agents") {
   $("#other").innerHTML = `<div class="prefs"><aside><h3>Paramètres</h3>
   ${[
     ["agents", "Prompt", "Agents et terminal"],
-    ["studio", "Box", "Roblox Studio"],
+    ["studio", "PanelsTopLeft", "Roblox Studio"],
     ["keys", "Settings2", "Raccourcis"],
   ]
     .map(
@@ -703,7 +915,7 @@ function settings(tab = "agents") {
   <button data-do="return">← Retour</button></aside><div class="options"></div></div>`;
   const out = $(".options");
   if (tab === "studio") {
-    out.innerHTML = `<h1>Roblox Studio</h1><p>Le diagnostic MCP vérifie les outils annoncés par Studio. Sync V2 assure la liaison avec tes agents.</p><div class="checks"><div>Installation <span>${installation.installed ? "Détectée" : "Non détectée"}</span></div><div>Studio MCP<span>${esc(mcpNote || (installation.mcp ? "Présent" : "Non détecté"))}</span></div><div>Plugin Sync V2<span>${esc(plugin)}</span></div></div><p>Relance Studio après l’installation du plugin. Autorise la connexion locale dans Studio si nécessaire.</p><div class="line"><button class="secondary" data-do="setup">${icon("RefreshCw", 14)} Diagnostic complet</button><button class="primary" data-page="game">Gérer la connexion</button></div>`;
+    out.innerHTML = `<h1>Roblox Studio</h1><p>Le diagnostic MCP vérifie les outils annoncés par Studio. Sync V2 assure la liaison avec tes agents.</p><div class="checks"><div>Installation <span>${installation.installed ? "Détectée" : "Non détectée"}</span></div><div>Studio MCP<span>${esc(mcpNote || (installation.mcp ? "Présent" : "Non détecté"))}</span></div><div>Plugin Sync V2<span>${esc(plugin)}</span></div></div><p>Relance Studio après l’installation du plugin. Autorise la connexion locale dans Studio si nécessaire.</p><div class="line"><button class="secondary" data-do="setup">${icon("RefreshCw", 14)} Diagnostic complet</button><button class="primary" data-page="game">Gérer la connexion</button><button data-do="account">Compte Roblox</button></div>`;
     return;
   }
   if (tab === "keys") {
@@ -732,6 +944,7 @@ function search() {
       ["Plus", "Nouveau projet", createProject],
       ["FolderOpen", "Ouvrir un dossier", () => choose()],
       ["Settings2", "Paramètres", () => settings()],
+      ["UserRound", "Compte Roblox", account],
       ...Object.entries(views).map(([id, [i, label]]) => [
         i,
         label,
@@ -794,6 +1007,7 @@ let studioOpen = null,
   reportPending = false;
 function updateStatus() {
   showState();
+  confirmPending();
   const live = connected.connected,
     running = connected.running;
   const label = live
@@ -863,8 +1077,9 @@ async function poll() {
       mcpOK = false;
       mcpNote = "";
     }
-    if (before && !connected.connected) notice("Studio déconnecté");
-    if (!before && connected.connected)
+    if (before && !connected.connected && !modal.open)
+      notice("Studio déconnecté");
+    if (!before && connected.connected && !modal.open)
       notice("Scène connectée · " + connected.studio);
     updateStatus();
   } catch (e) {
@@ -992,7 +1207,8 @@ document.addEventListener("click", async (e) => {
       return await switchProject(projectList()[d.recent]);
     if (d.tab !== undefined) return await switchProject(projects[d.tab]);
     if (d.close !== undefined) return closeTab(projects[d.close]);
-    if (d.forget !== undefined) return closeTab(projectList()[d.forget], true);
+
+    if (d.edit !== undefined) return personalize(projectList()[d.edit]);
     if (d.section) return settings(d.section);
 
     if (d.agent) {
@@ -1002,6 +1218,32 @@ document.addEventListener("click", async (e) => {
     if (d.mcp)
       return notice(await invoke("configure", { project, agent: d.mcp }));
     switch (d.do) {
+      case "account":
+        account();
+        break;
+      case "auth":
+        auth();
+        break;
+      case "web":
+        await linkProfile(true);
+        break;
+      case "link":
+        await linkProfile(false);
+        break;
+      case "logout":
+        modal.close();
+        await logout();
+        notice("Compte déconnecté de VibeForge.");
+        break;
+      case "bridge":
+        modal.close();
+        await go("game");
+        break;
+      case "view":
+        compact = !compact;
+        save("compact", compact);
+        cards();
+        break;
       case "dismiss":
         modal.close();
         break;
@@ -1063,7 +1305,7 @@ document.addEventListener("click", async (e) => {
   }
 });
 document.addEventListener("keydown", (e) => {
-  if (page === "setup") return;
+  if (page === "setup" || approval.open || pairing) return;
   if (e.ctrlKey && e.key.toLowerCase() === "k" && !e.target.closest(".term")) {
     e.preventDefault();
     search();
@@ -1075,7 +1317,7 @@ document.addEventListener("keydown", (e) => {
 });
 async function boot() {
   try {
-    recent = (saved("recent") || []).filter((p) => typeof p === "string" && p);
+    recent = (saved("recent4") || []).filter((p) => typeof p === "string" && p);
     await listen("terminal-output", ({ payload }) =>
       sessions
         .find((s) => s.id === payload.id)
@@ -1091,6 +1333,8 @@ async function boot() {
       }
     });
     const env = await invoke("runtime");
+    hasClient = !!env.webLogin;
+    profileBadge();
     $(".version").textContent = env.version;
     if (env.smoke) {
       await detect();

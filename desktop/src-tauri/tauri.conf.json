@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "VibeForge",
-  "version": "2.0.0-alpha.3",
+  "version": "2.0.0-alpha.4",
   "identifier": "com.vibeforge.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -17,11 +17,11 @@
       "height": 790,
       "minWidth": 850,
       "minHeight": 580,
-      "backgroundColor": "#201d19",
+      "backgroundColor": "#111216",
       "resizable": true
     }],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data: blob:; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:"
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data: blob: https://*.rbxcdn.com; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:"
     }
   },
   "bundle": {

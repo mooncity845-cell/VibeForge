@@ -114,6 +114,9 @@ fn write_asset(
     Ok(asset)
 }
 pub fn assets(path: &str) -> Result<Vec<Asset>> {
+    if !project(path)?.join(".vibeforge").join("assets").exists() {
+        return Ok(vec![]);
+    }
     let dir = asset_dir(path)?;
     let mut out = Vec::new();
     for file in fs::read_dir(dir).map_err(err)?.take(10000).flatten() {
@@ -681,6 +684,14 @@ mod tests {
         let (w, _) = wav(&json!({"duration":0.2}), false).unwrap();
         assert_eq!(&w[..4], b"RIFF");
         assert_eq!(&w[8..12], b"WAVE");
+    }
+    #[test]
+    fn blank_project_stays_empty() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().simple().to_string());
+        fs::create_dir(&dir).unwrap();
+        assert!(assets(dir.to_str().unwrap()).unwrap().is_empty());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        fs::remove_dir(dir).unwrap();
     }
     #[test]
     fn project_assets() {

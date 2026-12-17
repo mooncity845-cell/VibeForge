@@ -4,7 +4,7 @@ local ChangeHistoryService = game:GetService("ChangeHistoryService")
 local RunService = game:GetService("RunService")
 local toolbar = plugin:CreateToolbar("VibeForge Sync")
 local button = toolbar:CreateButton("Sync V2", "Connecter VibeForge", "")
-local widgetInfo = DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Right, false, false, 320, 340, 250, 300)
+local widgetInfo = DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Right, false, false, 320, 390, 250, 370)
 local widget = plugin:CreateDockWidgetPluginGui("VibeForgeSyncV2", widgetInfo)
 widget.Title = "VibeForge • Studio"
 local function create(class, props, parent)
@@ -27,7 +27,32 @@ label("VibeForge Sync",26,1)
 label("Active le serveur dans VibeForge, puis connecte cette scène. La lecture seule est activée par défaut.",62,2)
 local connectButton = action("Connecter cette scène",3)
 local writeButton = action("Modifications : désactivées",4)
-local statusLabel = label("Hors ligne",80,5)
+local profileButton = action("Associer mon profil",5)
+local statusLabel = label("Hors ligne",74,6)
+local linking=false
+profileButton.MouseButton1Click:Connect(function()
+    if linking then return end
+    linking=true
+    profileButton.Text="Association…"
+    local ok,message=pcall(function()
+        local userId=game:GetService("StudioService"):GetUserId()
+        if userId<=0 then return "Connecte-toi à Roblox dans Studio." end
+        local function send(path)
+            local res=HttpService:RequestAsync({
+                Url="http://127.0.0.1:49174/"..path,Method="POST",Body="{}",
+                Headers={["Content-Type"]="application/json",["X-VibeForge-Profile"]="__VF_PROFILE__"}
+            })
+            assert(res.Success and res.Body=="__VF_PROFILE_PROOF__","Application non reconnue")
+        end
+        send("ready")
+        send("profile/"..tostring(userId))
+        return "Identifiant transmis. Vérifie ton profil dans VibeForge."
+    end)
+    profileButton.Text=if ok then "Profil Roblox" else "Réessayer l’association"
+    statusLabel.Text=ok and message or "Dans VibeForge, ouvre ton compte et choisis « Associer via Studio ». Autorise la requête HTTP locale."
+    linking=false
+    task.delay(4,function() if not linking then profileButton.Text="Associer mon profil" end end)
+end)
 local active = false
 local allowWrites = false
 local studioId = HttpService:GenerateGUID(false)

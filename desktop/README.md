@@ -1,11 +1,28 @@
-# VibeForge 2 · alpha 3 pour Windows x64
+# VibeForge 2 · alpha 4 pour Windows x64
 
 VibeForge rassemble des terminaux interactifs, sept générateurs paramétriques et une liaison facultative avec Roblox Studio. L’application utilise Tauri et le composant WebView2 de Windows. Elle n’embarque ni Chromium, ni les assistants, ni leurs modèles.
+
+## Alpha 4 · Compte Roblox et confirmations
+
+L’accueil commence vide. L’ancien historique reste local, sans réimport automatique. Utilise **Ouvrir un dossier** pour retrouver un projet existant. **Nouveau projet** crée uniquement un dossier vide. La consultation de la bibliothèque ne crée aucun fichier. Les générateurs écrivent dans `.vibeforge/assets` uniquement lorsque tu les utilises. Les boutons « … » permettent de choisir une illustration locale, d’épingler un projet ou de le retirer de l’historique.
+
+**Profil Studio** — Dans VibeForge, choisis **Connexion → Associer via Studio**. Après mise à jour, relance Roblox Studio et ouvre **Plugins → Sync V2 → Associer mon profil**. Le plugin communique l’identifiant du compte Studio sur le port local 49174 pendant la demande. Le profil utilise les données publiques de Roblox. Cette association ne confère aucun droit Open Cloud.
+
+**Accès du compte** — Le propriétaire de VibeForge doit [enregistrer une application OAuth Roblox](https://create.roblox.com/docs/cloud/auth/oauth2-registration) pour les clients publics avec PKCE. L’intégration par navigateur est prévue pour le test local sous Windows, avec le retour exact `http://localhost:49175/oauth/callback`. Configure `openid`, `profile`, `universe:read`, `asset:read` et `asset:write` dans Roblox. Ajoute le Client ID public à la variable de dépôt GitHub Actions `ROBLOX_CLIENT_ID` avant compilation ou dans **Connexion → Configurer la connexion web**. N’entre jamais de secret, cookie ou mot de passe dans VibeForge. Vérifie le nom de l’application et les ressources choisies sur Roblox. La diffusion au public dépend de l’approbation Roblox et des URL de retour autorisées. Le profil Studio reste disponible sans enregistrement.
+
+Dans **Connexion**, sélectionne uniquement les accès voulus. Le jeton d’accès reste en mémoire dans le processus de bureau. Il faut se reconnecter à expiration ou après fermeture. **Déconnecter** oublie l’accès local. Pour révoquer le consentement chez Roblox, utilise les paramètres du compte Roblox. Arrête aussi le serveur pour couper l’accès à Studio.
+
+**Actions des agents** — Active le serveur local dans VibeForge. Chaque lecture Open Cloud, envoi de fichier et modification de la scène via VibeForge demande une confirmation distincte. Un refus, la touche Échap ou 90 secondes sans réponse annulent la demande. Les lectures locales de la scène restent possibles en lecture seule. Ces protections s’appliquent aux outils VibeForge. Elles ne contrôlent pas les actions indépendantes d’un CLI exécuté avec ses propres identifiants.
+
+- `roblox_read` consulte les métadonnées d’une expérience ou d’une création autorisée par son identifiant, ou vérifie une opération d’import. Indique `kind` parmi `universe`, `asset` et `operation`, puis `id` sous forme de chaîne.
+- `roblox_upload` crée un fichier sur le compte personnel connecté. Fournis un nom et un chemin relatif au projet, par exemple `models/garage.glb`. Cette version accepte les fichiers GLB, PNG, JPEG et WAV, jusqu’à 20 Mo. La demande affiche le destinataire et le chemin complet. Le fichier envoyé est celui lu avant confirmation. [Roblox traite ensuite l’import](https://create.roblox.com/docs/cloud/guides/usage-assets) et peut le refuser. Vérifie le statut de l’opération avant toute nouvelle tentative.
+- Aucune mise en ligne automatique du jeu, suppression ou modification d’un asset existant. Les modèles et sons importés doivent encore être placés dans la scène.
+
 
 ## Démarrer
 
 1. Dans [Actions → VibeForge 2 • Windows](https://github.com/mooncity845-cell/VibeForge/actions/workflows/v2.yml?query=branch%3Av2), ouvre une compilation réussie de la branche `v2`. Connecte-toi à GitHub pour télécharger l’archive **VibeForge-2-Windows-x64**. Les archives sont conservées 30 jours.
-2. Extrais le ZIP. Vérifie la provenance de l’installateur avant de lancer le fichier `x64-setup.exe`. Cette alpha est non signée. Tu peux comparer le résultat de `Get-FileHash .\VibeForge_2.0.0-alpha.3_x64-setup.exe` avec le SHA-256 du journal de compilation. L’installation concerne ton compte Windows. Si WebView2 manque, sa récupération nécessite Internet.
+2. Extrais le ZIP. Vérifie la provenance de l’installateur avant de lancer le fichier `x64-setup.exe`. Cette alpha est non signée. Tu peux comparer le résultat de `Get-FileHash .\VibeForge_2.0.0-alpha.4_x64-setup.exe` avec le SHA-256 du journal de compilation. L’installation concerne ton compte Windows. Si WebView2 manque, sa récupération nécessite Internet.
 3. Lance VibeForge, consulte le diagnostic et clique sur **Continuer**. Ouvre un dossier existant ou choisis **Nouveau projet** pour créer un dossier local vide. Le premier lancement installe le plugin local. Pour générer des fichiers avec un agent, tu peux choisir un dossier vide et laisser le serveur éteint.
 4. Si tu as déjà un CLI installé, choisis **Ajouter un agent**. Connecte-toi dans le terminal de ce fournisseur si nécessaire. Les comptes, quotas et conditions restent ceux du fournisseur. VibeForge ne demande aucune clé API. La présence d’un exécutable ne confirme ni la connexion ni les droits de ton compte.
 
@@ -28,7 +45,7 @@ VibeForge cherche `codex`, `claude`, `opencode`, `grok`, `agy` et `powershell` d
 - **Ctrl + Maj + N** ouvre le choix des agents. Jusqu’à quatre terminaux peuvent rester actifs dans la fenêtre, tous projets confondus. Déplace un en-tête sur un autre pour les échanger. Fais glisser une séparation pour redimensionner les panneaux. Double-clique dessus pour rétablir les proportions.
 - **Ctrl + K** recherche un projet ou un agent hors du terminal. **Ctrl + Maj + C** copie la sélection du terminal.
 - Le serveur MCP est lancé sur les flux standard par le CLI. Codex et Claude Code reçoivent leur configuration en argument, OpenCode v2 par variable d’environnement. Dans Réglages, **Activer MCP** propose un fichier de projet pour Grok (`.grok/config.toml`) et Antigravity (`.agents/mcp_config.json`). Les configurations existantes sont conservées. Ces fichiers peuvent contenir tes chemins Windows locaux. Vérifie-les avant de partager un projet.
-- Pour un client configuré à la main, utilise le chemin de `vibeforge.exe` et les deux arguments `--mcp` et le chemin absolu du projet. Les 19 outils sont décrits dans [tools.json](src-tauri/src/tools.json). Les options et la prise en charge de MCP dépendent de la version du client.
+- Pour un client configuré à la main, utilise le chemin de `vibeforge.exe` et les deux arguments `--mcp` et le chemin absolu du projet. Les 21 outils sont décrits dans [tools.json](src-tauri/src/tools.json). Les options et la prise en charge de MCP dépendent de la version du client.
 
 Essaie cette demande dans un agent connecté à MCP.
 

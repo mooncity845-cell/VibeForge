@@ -47,7 +47,19 @@ fn credentials() -> Result<Vec<String>> {
     }
     Ok(keys)
 }
+pub fn profile_keys() -> Result<(String, String)> {
+    use sha2::{Digest, Sha256};
+    let keys = credentials()?;
+    let derive = |s: &str| {
+        Sha256::digest(format!("VibeForge/profile/v1/{s}").as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    Ok((derive(&keys[0]), derive(&keys[1])))
+}
 pub fn install() -> Result<String> {
+    let (ticket, proof) = profile_keys()?;
     let keys = credentials()?;
     let dir = dirs::data_local_dir()
         .ok_or("Profil introuvable")?
@@ -56,6 +68,8 @@ pub fn install() -> Result<String> {
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let target = dir.join("VibeForgeSyncV2.rbxmx");
     let contents = include_str!("../../studio/Sync.rbxmx")
+        .replace("__VF_PROFILE__", &ticket)
+        .replace("__VF_PROFILE_PROOF__", &proof)
         .replace("__VF_CLIENT__", &keys[0])
         .replace("__VF_SERVER__", &keys[1]);
     if target.exists() {
@@ -78,6 +92,9 @@ struct Job {
 }
 #[derive(Default)]
 struct State {
+    pending: Option<Pending>,
+    stopped: bool,
+    epoch: u64,
     seen: Option<Instant>,
     id: String,
     studio: String,
@@ -94,6 +111,7 @@ impl State {
         json!({"running":true,"connected":self.connected(),"writes":self.writes&&self.connected(),"studio":self.studio})
     }
     fn clear(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
         self.jobs.clear();
         self.busy = None;
         self.seen = None;
@@ -112,6 +130,19 @@ impl State {
         }
         self.id = id.into();
         self.seen = Some(Instant::now());
+        if self.studio != data["studio"].as_str().unwrap_or("Studio")
+            || (self.writes && data["writes"] != true)
+        {
+            self.epoch = self.epoch.wrapping_add(1);
+            self.jobs.clear();
+            if self
+                .pending
+                .as_ref()
+                .is_some_and(|p| p.details["action"] == "studio")
+            {
+                self.pending = None
+            }
+        }
         self.studio = data["studio"]
             .as_str()
             .unwrap_or("Studio")
@@ -163,10 +194,88 @@ impl State {
 fn read_only(action: &str) -> bool {
     matches!(action, "inspect_scene" | "audit_scene" | "studio_status")
 }
-fn dispatch(state: &Mutex<State>, name: &str, args: Value) -> Result<Value> {
+struct Pending {
+    id: String,
+    details: Value,
+    answer: mpsc::Sender<bool>,
+    start: Instant,
+}
+fn approve(state: &Mutex<State>, details: Value) -> Result<()> {
+    let (answer, rx) = mpsc::channel();
+    let id = key();
+    {
+        let mut st = state.lock().unwrap();
+        if st.stopped {
+            return Err("Serveur arrêté.".into());
+        }
+        if st.pending.is_some() {
+            return Err("Une confirmation est déjà en attente dans VibeForge.".into());
+        }
+        st.pending = Some(Pending {
+            id: id.clone(),
+            details,
+            answer,
+            start: Instant::now(),
+        });
+    }
+    let accepted = rx.recv_timeout(Duration::from_secs(90));
+    let mut st = state.lock().unwrap();
+    if st.pending.as_ref().is_some_and(|p| p.id == id) {
+        st.pending = None
+    }
+    if st.stopped || accepted != Ok(true) {
+        return Err("Demande refusée ou expirée.".into());
+    }
+    Ok(())
+}
+fn decide(state: &Mutex<State>, id: &str, allow: bool) -> Result<()> {
+    let mut st = state.lock().unwrap();
+    if !st
+        .pending
+        .as_ref()
+        .is_some_and(|p| p.id == id && p.start.elapsed() < Duration::from_secs(90))
+    {
+        return Err("Demande expirée.".into());
+    }
+    let pending = st.pending.take().unwrap();
+    pending
+        .answer
+        .send(allow)
+        .map_err(|_| "Demande expirée.".to_string())
+}
+fn confirmed(state: &Mutex<State>, name: &str, args: Value) -> Result<Value> {
+    if matches!(name, "roblox_read" | "roblox_upload") {
+        return crate::cloud::run(name, &args, |details| approve(state, details));
+    }
+    if !read_only(name) {
+        let (id, scene, epoch) = {
+            let st = state.lock().unwrap();
+            if !st.connected() || !st.writes {
+                return Err("Connecte Studio et autorise les modifications dans le plugin.".into());
+            }
+            (st.id.clone(), st.studio.clone(), st.epoch)
+        };
+        approve(
+            state,
+            json!({"action":"studio","title":name,"target":scene,"args":args}),
+        )?;
+        let st = state.lock().unwrap();
+        if st.id != id || st.studio != scene || st.epoch != epoch {
+            return Err("La scène a changé.".into());
+        }
+        drop(st);
+        return enqueue(state, name, args, Some(epoch));
+    }
+    enqueue(state, name, args, None)
+}
+
+fn enqueue(state: &Mutex<State>, name: &str, args: Value, epoch: Option<u64>) -> Result<Value> {
     let (tx, rx) = mpsc::channel();
     {
         let mut st = state.lock().unwrap();
+        if st.stopped || epoch.is_some_and(|v| v != st.epoch) {
+            return Err("Session terminée.".into());
+        }
         if name == "studio_status" {
             return Ok(st.status());
         }
@@ -211,12 +320,24 @@ struct Running {
 #[derive(Default)]
 pub struct Bridge(Mutex<Option<Running>>);
 impl Bridge {
+    pub fn answer(&self, id: &str, allow: bool) -> Result<()> {
+        let guard = self.0.lock().unwrap();
+        let r = guard.as_ref().ok_or("Serveur arrêté.")?;
+        decide(&r.state, id, allow)
+    }
     pub fn status(&self) -> Value {
         self.0
             .lock()
             .unwrap()
             .as_ref()
-            .map(|r| r.state.lock().unwrap().status())
+            .map(|r| {
+                let st = r.state.lock().unwrap();
+                let mut value = st.status();
+                if let Some(p) = &st.pending {
+                    value["pending"] = json!({"id":p.id,"details":p.details})
+                }
+                value
+            })
             .unwrap_or_else(|| json!({"running":false,"connected":false,"writes":false}))
     }
     pub fn toggle(&self, on: bool) -> Result<()> {
@@ -225,7 +346,12 @@ impl Bridge {
         if !on {
             if let Some(r) = current.take() {
                 r.stop.store(true, Ordering::Release);
-                r.state.lock().unwrap().clear();
+                {
+                    let mut st = r.state.lock().unwrap();
+                    st.clear();
+                    st.stopped = true;
+                    st.pending = None;
+                }
                 let _ = r.worker.join();
             }
             return Ok(());
@@ -273,7 +399,7 @@ impl Bridge {
                         .and_then(|v| match req.url() {
                             "/poll" => st.lock().unwrap().poll(v),
                             "/result" => st.lock().unwrap().finish(v),
-                            _ => dispatch(
+                            _ => confirmed(
                                 &st,
                                 v["name"].as_str().unwrap_or(""),
                                 v["arguments"].clone(),
@@ -308,7 +434,7 @@ impl Bridge {
             .ok_or("Serveur désactivé")?
             .state
             .clone();
-        dispatch(&state, name, args)
+        confirmed(&state, name, args)
     }
 }
 pub fn remote(name: &str, args: Value) -> Result<Value> {
@@ -317,7 +443,7 @@ pub fn remote(name: &str, args: Value) -> Result<Value> {
     let mut stream =
         TcpStream::connect(("127.0.0.1", PORT)).map_err(|_| "Active le serveur dans VibeForge")?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(18)))
+        .set_read_timeout(Some(Duration::from_secs(140)))
         .map_err(|e| e.to_string())?;
     write!(stream,"POST /tool HTTP/1.0\r\nHost: 127.0.0.1:{PORT}\r\nX-VibeForge-Token: {}\r\nContent-Length: {}\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n{}",keys[2],body.len(),body).map_err(|e|e.to_string())?;
     let mut data = String::new();
@@ -343,16 +469,35 @@ mod tests {
     fn gated_writes_and_matching_ack() {
         let st = Arc::new(Mutex::new(State::default()));
         let poll = json!({"id":"a","writes":true});
-        assert!(dispatch(&st, "create_ui", json!({})).is_err());
+        assert!(confirmed(&st, "create_ui", json!({})).is_err());
         st.lock()
             .unwrap()
             .poll(json!({"id":"a","writes":false}))
             .unwrap();
-        assert!(dispatch(&st, "create_ui", json!({})).is_err());
+        assert!(confirmed(&st, "create_ui", json!({})).is_err());
         st.lock().unwrap().poll(poll.clone()).unwrap();
         assert!(st.lock().unwrap().poll(json!({"id":"b"})).is_err());
         let share = st.clone();
-        let waiter = thread::spawn(move || dispatch(&share, "create_ui", json!({})));
+        let rejected = thread::spawn(move || confirmed(&share, "create_ui", json!({})));
+        let wait_id = || {
+            for _ in 0..100 {
+                if let Some(p) = &st.lock().unwrap().pending {
+                    return p.id.clone();
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            panic!("confirmation manquante")
+        };
+        let request = wait_id();
+        assert!(st.lock().unwrap().jobs.is_empty());
+        assert!(decide(&st, "wrong", true).is_err());
+        decide(&st, &request, false).unwrap();
+        assert!(rejected.join().unwrap().is_err());
+        assert!(decide(&st, &request, true).is_err());
+        let share = st.clone();
+        let waiter = thread::spawn(move || confirmed(&share, "create_ui", json!({})));
+        let request = wait_id();
+        decide(&st, &request, true).unwrap();
         for _ in 0..100 {
             if !st.lock().unwrap().jobs.is_empty() {
                 break;
