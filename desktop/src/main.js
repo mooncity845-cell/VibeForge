@@ -1,4 +1,3 @@
-import { landscape } from "./horizon.js";
 import logoURL from "../src-tauri/icons/icon.png";
 import "./style.css";
 import "@xterm/xterm/css/xterm.css";
@@ -84,7 +83,7 @@ const views = {
 const logo = `<img class="logo" src="${logoURL}" alt="">`;
 let project = "",
   projects = [],
-  page = "agents",
+  page = "home",
   selected = "codex",
   clis = [],
   sessions = [],
@@ -108,18 +107,26 @@ const saved = (key) => {
 };
 const save = (key, v) => localStorage.setItem("vf2-" + key, JSON.stringify(v));
 let font = saved("font") || 14;
-$("#app").innerHTML =
-  `<header><button class="brand" data-do="home" title="Accueil">${logo} VibeForge</button>
- <div class="projectnav"><button data-do="projects" id="projectMenu">${icon("Folder", 15)}<span id="project"></span>${icon("ChevronDown", 13)}</button></div>
- <div class="switch">${Object.entries(views)
-   .filter(([id]) => id !== "game")
-   .map(
-     ([id, [i, t]]) => `<button data-page="${id}">${icon(i, 15)} ${t}</button>`,
-   )
-   .join("")}</div>
- <span class="space"></span><button class="search icon" data-do="find" title="Recherche rapide · Ctrl K">${icon("Search", 16)}</button><button class="sync" data-page="game"><i class="led"></i><span>Détection…</span></button>${btn("settings", "Settings2", "Réglages")}<button class="add" data-do="add" title="Ajouter un agent · Ctrl Maj N">${icon("Plus")} Agent</button></header>
-<main><section id="agents"><div id="empty"><canvas id="terrain" aria-hidden="true"></canvas><div class="welcome"><h1></h1><p></p><div id="start"></div><div id="recent"></div></div></div><div id="panes"></div></section><section id="other" hidden></section></main>
-<footer><span id="count"></span><span class="space"></span><span id="hint"></span><span class="version">2.0 alpha 2</span></footer><dialog><div class="dialogtitle"><b></b>${btn("dismiss", "X", "Fermer")}</div><div id="dialogbody"></div></dialog><div id="toast" role="status"></div><div class="splash">${logo}VibeForge</div>`;
+let installation = {},
+  pluginOK = false,
+  mcpNote = "",
+  diagnosing = false;
+$("#app").innerHTML = `<header>
+<button class="brand" data-do="home" title="VibeForge · Accueil">${logo} Accueil</button><div class="tabs"></div>${btn("create", "Plus", "Nouveau projet")}
+<span class="space"></span><button class="search" data-do="find">${icon("Search", 14)} Aller à… <kbd>Ctrl K</kbd></button>
+<button class="sync" data-page="game"><i class="led"></i><span>Détection…</span></button>${btn("settings", "Settings2", "Paramètres")}</header>
+<nav class="line" hidden><span id="sessionCount"></span><div class="switch">${Object.entries(
+  views,
+)
+  .filter(([id]) => id !== "game")
+  .map(
+    ([id, [i, t]]) => `<button data-page="${id}">${icon(i, 15)} ${t}</button>`,
+  )
+  .join("")}</div>
+<button class="add" data-do="add" title="Ctrl Maj N">${icon("Plus", 15)} Ajouter un agent ${icon("ChevronDown", 13)}</button></nav>
+<main><section id="agents" hidden><div id="empty"><div class="welcome"><div class="heroicon">${icon("Prompt", 25)}</div><h1></h1><p></p><div id="start"></div></div></div><div id="panes"></div></section><section id="other"></section></main>
+<footer><span id="count"></span><span class="space"></span><span id="hint"></span><span class="version"></span></footer><dialog><div class="dialogtitle"><b></b>${btn("dismiss", "X", "Fermer")}</div><div id="dialogbody"></div></dialog><div id="toast" role="status"></div><div class="splash">${logo}VibeForge</div>`;
+
 const modal = $("dialog");
 function notice(e) {
   if (modal.open) {
@@ -144,37 +151,34 @@ function show(title, html) {
   $("#dialogbody").innerHTML = html;
   if (!modal.open) modal.showModal();
 }
-const canvas = $("#terrain");
-let sceneFrame;
-new ResizeObserver(() => {
-  cancelAnimationFrame(sceneFrame);
-  sceneFrame = requestAnimationFrame(() => landscape(canvas));
-}).observe(canvas);
-function projectMenu() {
-  const list = [...new Set([...projects, ...recent])];
-  show(
-    "Projets",
-    `<div class="choices">${list.map((p, i) => `<button data-project="${i}" title="${esc(p)}">${icon("Folder")} ${esc(basename(p))} <small>${sessions.filter((s) => s.project === p && !s.ended).length || ""}</small> ${p === project ? icon("Check") : ""}</button>`).join("")}</div><button id="newFolder" class="secondary">${icon("FolderOpen")} Ouvrir un autre dossier</button>`,
-  );
-  $("#newFolder").onclick = () => {
-    modal.close();
-    choose().catch(notice);
-  };
-  all("[data-project]").forEach(
-    (b, i) =>
-      (b.onclick = () => {
-        modal.close();
-        switchProject(list[i]);
-      }),
-  );
+const activeFor = (p) =>
+  sessions.filter((s) => s.project === p && !s.ended).length;
+const keyOf = (p) => p.toLowerCase().replaceAll("/", "\\").replace(/\\+$/, "");
+const projectList = () => [...new Set([...recent, ...projects])];
+function badge(p) {
+  let seed = 0;
+  for (const c of basename(p)) seed = (seed * 31 + c.codePointAt(0)) >>> 0;
+  const name = basename(p);
+  const i = [
+    /île|island|terrain|forest|montagne/i,
+    /ville|city|rp\b|maison|build/i,
+    /cosmo|nuit|horizon|space/i,
+    /circuit|course|obby|race/i,
+    /rescue|secours|police|héli/i,
+  ].findIndex((re) => re.test(name));
+  const style = i < 0 ? (seed ^ (seed >>> 16)) >>> 0 : i;
+  return `<span class="badge" style="--h:${[160, 26, 252, 205, 340][style % 5]}">${icon(["Mountain", "Box", "Sparkles", "Gamepad2", "Layers"][style % 5], 21)}</span>`;
 }
 function renderHeader() {
-  $("#app").classList.toggle("landing", !project && page === "agents");
-  $(".projectnav").hidden = !project;
-  $(".switch").hidden = !project;
-  $(".add").hidden = !project;
-  $("#project").textContent = basename(project);
-  $("#project").title = project;
+  $("nav").hidden = !project || ["settings", "setup"].includes(page);
+  $(".brand").classList.toggle("chosen", page === "home");
+  $(".tabs").innerHTML = projects
+    .map(
+      (p, i) =>
+        `<div class="tab ${p === project ? "current" : ""}"><button data-tab="${i}" title="${esc(p)}">${badge(p)}<span>${esc(basename(p))}</span>${activeFor(p) ? '<i class="led"></i>' : ""}</button><button class="icon" data-close="${i}" aria-label="Fermer cet onglet">${icon("X", 12)}</button></div>`,
+    )
+    .join("");
+  $(".tab.current")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   all("[data-page]").forEach((b) =>
     b.classList.toggle("chosen", b.dataset.page === page),
   );
@@ -182,6 +186,9 @@ function renderHeader() {
   const detected = clis.filter(
     (c) => c.id !== "powershell" && c.installed,
   ).length;
+  $("#sessionCount").textContent = activeFor(project)
+    ? activeFor(project) + " en cours"
+    : basename(project);
   $("#count").innerHTML =
     icon("Prompt", 14) +
     " " +
@@ -197,46 +204,182 @@ function renderHeader() {
         ? "Ctrl + Maj + N    Nouvel agent"
         : "Ctrl + K    Recherche";
   $(".add").disabled = active >= 4;
+  if (page === "home" && $("#cards")) cards();
 }
 function renderEmpty() {
-  $(".welcome h1").textContent = project
-    ? basename(project)
-    : "Bienvenue sur VibeForge";
-  $(".welcome p").textContent = project
-    ? "Choisis un agent pour travailler sur ton jeu."
-    : "Ouvre le dossier de ton jeu Roblox pour commencer.";
-  $("#start").innerHTML = project
-    ? `<button class="primary" data-do="launch">${icon("Prompt", 18)} Lancer ${providers[selected]}</button><button class="secondary" data-do="add">Changer d’agent ${icon("ChevronDown", 14)}</button>`
-    : `<button class="primary" data-do="open">${icon("FolderOpen", 18)} Ouvrir un projet ${icon("ArrowRight", 16)}</button>`;
-  $("#recent").innerHTML = project
-    ? ""
-    : recent
-        .slice(0, 3)
-        .map(
-          (p, i) =>
-            `<button data-recent="${i}" title="${esc(p)}">${icon("Folder", 14)} <span>${esc(basename(p))}</span> ${icon("ArrowUpRight", 13)}</button>`,
-        )
-        .join("");
+  $(".welcome h1").textContent = basename(project);
+  $(".welcome p").textContent = "Choisis un agent pour travailler sur ton jeu.";
+  $("#start").innerHTML =
+    `<button class="primary" data-do="launch">${icon("Prompt", 17)} Lancer ${providers[selected]}</button><button class="secondary" data-do="add">Changer d’agent ${icon("ChevronDown", 14)}</button>`;
 }
-function switchProject(p) {
-  if (!p) return;
-  if (!projects.includes(p)) projects.push(p);
+function home() {
+  $("#other").innerHTML = `<div class="hub">
+    <div class="banner line"><div class="tile">${icon("Box", 22)}</div><div class="copy"><small>Roblox Studio</small><b id="bannerTitle"></b><p id="bannerInfo"></p></div><span class="space"></span><button class="secondary" data-page="game" id="manage"></button></div>
+    <div class="line tools"><h1>Projets</h1><span class="space"></span><button data-do="refresh">${icon("RefreshCw", 14)} Actualiser</button><button data-do="open">${icon("FolderOpen")} Ouvrir un dossier</button><button class="primary" data-do="create">${icon("Plus")} Nouveau projet</button></div>
+    <div id="cards"></div></div>`;
+  cards();
+  updateStatus();
+}
+function cards() {
+  $("#cards").innerHTML =
+    projectList()
+      .map((p, i) => {
+        const count = activeFor(p);
+        return `<div class="card"><button class="resume" data-recent="${i}" title="${esc(p)}">${badge(p)}<span class="copy"><b>${esc(basename(p))}</b><small class="${count ? "online" : ""}">${count ? count + (count === 1 ? " session active" : " sessions actives") : projects.includes(p) ? "Onglet ouvert" : "Projet local"}</small></span>${icon("ArrowUpRight", 15)}</button>
+    <div class="cardfoot"><small title="${esc(p)}">${esc(p)}</small><button class="icon" data-forget="${i}" title="Retirer des projets récents" aria-label="Retirer des projets récents">${icon("X", 13)}</button></div></div>`;
+      })
+      .join("") ||
+    `<div class="blank"><div class="heroicon">${icon("FolderOpen", 27)}</div><h2>Ton premier projet</h2><p>Crée un dossier de travail ou ouvre celui de ton jeu.</p><button class="secondary" data-do="open">${icon("FolderOpen")} Ouvrir un dossier</button></div>`;
+}
+function closeTab(p, forget = false) {
+  if (activeFor(p))
+    return notice("Ferme d’abord les terminaux actifs de ce projet.");
+  for (const s of sessions.filter((s) => s.project === p)) closeSession(s);
+  projects = projects.filter((x) => x !== p);
+  if (forget) {
+    recent = recent.filter((x) => x !== p);
+    save("recent", recent);
+  }
+  if (project === p) {
+    project = "";
+    go("home");
+  } else renderHeader();
+}
+function createProject() {
+  show(
+    "Nouveau projet",
+    `<form id="newProject"><label>Nom du projet<input id="name" required maxlength="96" placeholder="Mon jeu Roblox" autocomplete="off"></label>
+  <p>Choisis où créer le dossier de travail. Ton jeu dans Roblox Studio reste inchangé.</p>
+  <button class="primary">Choisir l’emplacement ${icon("ArrowRight", 15)}</button></form>`,
+  );
+  $("#name").focus();
+  $("#newProject").onsubmit = async (e) => {
+    e.preventDefault();
+    const name = $("#name").value.trim(),
+      button = $("#newProject button");
+    if (!name) return notice("Donne un nom à ton projet.");
+    button.disabled = true;
+    try {
+      const parent = await open({
+        directory: true,
+        multiple: false,
+        title: "Emplacement du nouveau projet",
+      });
+      if (typeof parent !== "string" || !modal.open || !button.isConnected)
+        return;
+      const path = await invoke("create_project", { parent, name });
+      modal.close();
+      await switchProject(path);
+    } catch (e) {
+      notice(e);
+    } finally {
+      button.disabled = false;
+    }
+  };
+}
+async function switchProject(path, fast = false) {
+  if (!path) return;
+  const p = projectList().find((x) => keyOf(x) === keyOf(path)) || path;
+  const before = generation;
+  try {
+    await invoke("check_project", { project: p });
+  } catch (e) {
+    notice("Dossier inaccessible · " + e);
+    return false;
+  }
+  if (before !== generation) return false;
+  const existing = projects.includes(p);
+  if (!existing) projects.push(p);
   project = p;
-  recent = [p, ...recent.filter((x) => x !== p)].slice(0, 8);
+  recent = [p, ...recent.filter((x) => x !== p)].slice(0, 32);
   save("recent", recent);
   maxId = "";
   activeAsset = null;
-  go("agents");
+  await go(existing || fast ? "agents" : "connect");
+  return true;
 }
-async function choose() {
+async function choose(fast = false) {
   const p = await open({
     directory: true,
     multiple: false,
     title: "Ouvrir un projet Roblox",
   });
-  if (typeof p === "string") switchProject(p);
-  return !!p;
+  return typeof p === "string" && (await switchProject(p, fast));
 }
+function connect() {
+  $("#other").innerHTML = `<div class="pair">
+    <div class="route"><div>${logo}<small>VibeForge</small></div><div class="wire"><i class="led"></i></div><div><div class="tile">${icon("Box", 24)}</div><small>Roblox Studio</small></div></div>
+    <h2>${esc(basename(project))}</h2><p id="pairInfo"></p>
+    <div class="progress"><div class="line">${icon("Folder", 14)}<span id="phase"></span><span class="space"></span><small id="steps"></small></div><progress max="3" value="1"></progress></div>
+    <button class="primary" id="link"></button><div class="line pairlinks"><button data-do="home">← Retour aux projets</button><button data-page="agents">Continuer sans attendre ${icon("ArrowRight", 13)}</button></div>
+  </div>`;
+  $("#link").onclick = async ({ currentTarget: b }) => {
+    if (connected.connected) return go("agents");
+    if (connected.running || !pluginOK) return go("game");
+    await toggleServer(b);
+  };
+  updateStatus();
+  poll().catch(notice);
+}
+async function toggleServer(b) {
+  b.disabled = true;
+  try {
+    connected = await invoke("server", { enabled: !connected.running });
+    updateStatus();
+  } catch (e) {
+    notice(e);
+  } finally {
+    b.disabled = false;
+  }
+}
+function showState() {
+  const { connected: live, running, studio, writes } = connected;
+  const name = studio || "Scène";
+  const title = live
+    ? name + " · " + (writes ? "Modifications autorisées" : "Lecture seule")
+    : running
+      ? "En attente de la scène"
+      : studioOpen
+        ? "Studio est ouvert"
+        : studioOpen === null
+          ? "Détection de Studio indisponible"
+          : installation.installed
+            ? "Studio est fermé"
+            : "Studio non détecté";
+  const info = live
+    ? "Cette scène est partagée entre tous les projets ouverts."
+    : running
+      ? "Dans Studio, ouvre Plugins → Sync V2 → Connecter cette scène."
+      : !pluginOK
+        ? "Vérifie le plugin Sync V2 dans les paramètres."
+        : studioOpen
+          ? "Active le serveur local pour connecter ta scène."
+          : "Tu peux travailler sur les fichiers du projet sans ouvrir Studio.";
+  if ($("#bannerTitle")) {
+    $("#bannerTitle").textContent = title;
+    $("#bannerInfo").textContent = info;
+    $("#manage").textContent = running ? "Gérer la connexion" : "Connexion";
+    $(".banner").classList.toggle("live", !!live);
+  }
+  if ($("#pairInfo")) {
+    $(".wire").classList.toggle("online", !!live);
+    $("#pairInfo").textContent = title + ". " + info;
+    $("#phase").textContent = live
+      ? "Scène connectée"
+      : running
+        ? "Serveur local actif"
+        : "Dossier de travail prêt";
+    $("#link").textContent = live
+      ? "Ouvrir les agents"
+      : running || !pluginOK
+        ? "Gérer la connexion"
+        : "Activer le serveur";
+    $("#steps").textContent = (live ? 3 : running ? 2 : 1) + " / 3";
+    $("progress").value = live ? 3 : running ? 2 : 1;
+    $(".pairlinks button:last-child").hidden = !!live;
+  }
+}
+
 function layout() {
   const grid = $("#panes"),
     list = sessions.filter((x) => x.project === project);
@@ -294,7 +437,7 @@ function agents() {
 }
 let dragged;
 async function launch(agent) {
-  if (!project && !(await choose())) return;
+  if (!project && !(await choose(true))) return;
   if (sessions.filter((x) => !x.ended).length >= 4)
     return notice("Ferme un terminal actif pour en ajouter un autre.");
   if (!clis.find((x) => x.id === agent)?.installed) return agents();
@@ -314,7 +457,7 @@ async function launch(agent) {
     fontFamily: "Cascadia Mono, Consolas, monospace",
     lineHeight: 1.15,
     theme: {
-      background: "#0e1218",
+      background: "#191714",
       foreground: "#e1e6ed",
       cursor: "#86ebbc",
       selectionBackground: "#354d55",
@@ -428,21 +571,157 @@ function closeSession(s) {
   sessions = sessions.filter((x) => x !== s);
   layout();
 }
-function settings() {
-  show(
-    "Réglages",
-    `<label class="control">Taille du terminal <input id="font" type="number" min="10" max="22" value="${font}"></label>
- <h3>Assistants locaux</h3><div class="choices">${clis.map((c) => `<div><span class="cli ${c.id}">${icon("Prompt")}</span>${providers[c.id]}<small>${c.installed ? "Détecté" : "Absent"}</small>${["grok", "agy"].includes(c.id) ? `<button data-mcp="${c.id}" ${!project ? "disabled" : ""}>Activer MCP</button>` : ""}</div>`).join("")}</div>
- <p>Les outils sont fournis au démarrage de Codex, Claude Code et OpenCode. Pour Grok ou Antigravity, « Activer MCP » crée une configuration dans le projet ouvert. Les fichiers existants sont préservés.</p><button class="secondary" data-do="detect">${icon("RefreshCw")} Relancer la détection</button>`,
+let mcpOK = false;
+async function detect() {
+  [clis, installation] = await Promise.all([
+    invoke("detect"),
+    invoke("studio_install"),
+  ]);
+  selected =
+    clis.find((x) => x.installed && x.id === saved("agent"))?.id ||
+    clis.find((x) => x.installed)?.id ||
+    "codex";
+  renderHeader();
+  if (project) renderEmpty();
+}
+async function verifyPlugin() {
+  try {
+    plugin = await invoke("plugin");
+    pluginOK = true;
+  } catch (e) {
+    plugin = String(e);
+    pluginOK = false;
+  }
+  updateStatus();
+}
+function setup() {
+  $("#other").innerHTML = `<div class="setup">
+  <div class="stepbar" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <small>Configuration de VibeForge</small>
+  <div class="heroicon" id="checkIcon"></div><h1 id="checkTitle"></h1>
+  <p>La connexion à ta scène reste facultative. Tu pourras l’activer depuis ton projet.</p>
+  <div class="checklist" aria-live="polite"></div>
+  <div class="line"><button data-do="refresh" class="secondary">${icon("RefreshCw", 14)} Revérifier</button><button class="primary" data-do="done">Continuer ${icon("ArrowRight", 15)}</button></div>
+  </div>`;
+  paintChecks();
+}
+function paintChecks() {
+  if (!$(".checklist")) return;
+  const agents = clis
+    .filter((c) => c.installed && c.id !== "powershell")
+    .map((c) => providers[c.id]);
+  const ready =
+    pluginOK && agents.length > 0 && !!(installation.installed || studioOpen);
+  const rows = [
+    [
+      "Roblox Studio",
+      studioOpen
+        ? "Ouvert"
+        : installation.installed
+          ? "Installé sur ce PC"
+          : "Installation non détectée",
+      studioOpen || installation.installed,
+    ],
+    [
+      "Studio MCP",
+      mcpNote ||
+        (installation.mcp
+          ? "Détecté · ouvre Studio pour le tester"
+          : "Non trouvé · facultatif"),
+      mcpOK,
+    ],
+    ["Plugin Sync V2", plugin || "Vérification…", pluginOK],
+    [
+      "Assistants locaux",
+      agents.join(", ") || "Aucun CLI détecté dans le PATH",
+      agents.length > 0,
+    ],
+  ];
+  $("#checkIcon").innerHTML = icon(
+    diagnosing ? "RefreshCw" : ready ? "Check" : "Settings2",
+    30,
   );
+  $("#checkIcon").classList.toggle("spinning", diagnosing);
+  $("#checkTitle").textContent = diagnosing
+    ? "Vérification en cours…"
+    : ready
+      ? "Ton espace est prêt"
+      : "Configuration locale";
+  $(".checklist").innerHTML = rows
+    .map(
+      ([t, msg, ok]) =>
+        `<div class="line ${ok ? "ok" : ""}">${icon(ok ? "Check" : "Radio", 16)}<div><b>${t}</b><p>${esc(msg)}</p></div></div>`,
+    )
+    .join("");
+  all(".stepbar i").forEach((el, i) =>
+    el.classList.toggle("checked", !!rows[i][2]),
+  );
+  $(".setup [data-do=refresh]").disabled = diagnosing;
+}
+async function refresh() {
+  if (diagnosing) return;
+  diagnosing = true;
+  mcpNote = "";
+  mcpOK = false;
+  paintChecks();
+  try {
+    await Promise.all([detect(), verifyPlugin(), poll()]);
+    if (installation.mcp && studioOpen) {
+      mcpNote = "Test du serveur local…";
+      paintChecks();
+      try {
+        const count = await invoke("test_studio_mcp");
+        mcpOK = count > 0;
+        mcpNote = `Serveur opérationnel · ${count} outil${count > 1 ? "s" : ""} annoncé${count > 1 ? "s" : ""}`;
+      } catch (e) {
+        mcpNote = String(e);
+      }
+    }
+    if (page === "home")
+      notice(
+        "Détection terminée · " + (pluginOK ? "Sync V2 installé" : plugin),
+      );
+  } finally {
+    diagnosing = false;
+    paintChecks();
+    updateStatus();
+  }
+}
+function settings(tab = "agents") {
+  if (page !== "settings") go("settings");
+  $("#other").innerHTML = `<div class="prefs"><aside><h3>Paramètres</h3>
+  ${[
+    ["agents", "Prompt", "Agents et terminal"],
+    ["studio", "Box", "Roblox Studio"],
+    ["keys", "Settings2", "Raccourcis"],
+  ]
+    .map(
+      ([id, k, t]) =>
+        `<button data-section="${id}" class="${tab === id ? "chosen" : ""}">${icon(k)} ${t}</button>`,
+    )
+    .join("")}
+  <button data-do="return">← Retour</button></aside><div class="options"></div></div>`;
+  const out = $(".options");
+  if (tab === "studio") {
+    out.innerHTML = `<h1>Roblox Studio</h1><p>Le diagnostic MCP vérifie les outils annoncés par Studio. Sync V2 assure la liaison avec tes agents.</p><div class="checks"><div>Installation <span>${installation.installed ? "Détectée" : "Non détectée"}</span></div><div>Studio MCP<span>${esc(mcpNote || (installation.mcp ? "Présent" : "Non détecté"))}</span></div><div>Plugin Sync V2<span>${esc(plugin)}</span></div></div><p>Relance Studio après l’installation du plugin. Autorise la connexion locale dans Studio si nécessaire.</p><div class="line"><button class="secondary" data-do="setup">${icon("RefreshCw", 14)} Diagnostic complet</button><button class="primary" data-page="game">Gérer la connexion</button></div>`;
+    return;
+  }
+  if (tab === "keys") {
+    out.innerHTML = `<h1>Raccourcis</h1><div class="checks"><div>Recherche rapide<span>Ctrl + K</span></div><div>Ajouter un agent<span>Ctrl + Maj + N</span></div><div>Copier la sélection du terminal<span>Ctrl + Maj + C</span></div></div>`;
+    return;
+  }
+  out.innerHTML = `<h1>Agents et terminal</h1><p>Les agents utilisent leurs propres comptes et les autorisations du dossier ouvert.</p>
+  <label class="control">Taille du texte <input id="font" type="number" min="10" max="22" value="${font}"></label>
+  <h3>Assistants locaux</h3><div class="choices">${clis.map((c) => `<div><span class="cli ${c.id}">${icon("Prompt")}</span>${providers[c.id]}<small>${c.installed ? "Détecté" : "Absent"}</small>${["grok", "agy"].includes(c.id) ? `<button data-mcp="${c.id}" ${!project ? "disabled" : ""}>Activer MCP</button>` : ""}</div>`).join("")}</div>
+  <p>Codex, Claude Code et OpenCode reçoivent les outils au démarrage. Pour Grok et Antigravity, ouvre un projet puis active MCP ici. Les configurations existantes sont conservées.</p><button class="secondary" data-do="detect">${icon("RefreshCw")} Relancer la détection</button>`;
   $("#font").onchange = (e) => {
     font = Math.min(22, Math.max(10, Number(e.target.value) || 14));
     e.target.value = font;
     save("font", font);
     sessions.forEach((s) => (s.term.options.fontSize = font));
-    layout();
   };
 }
+
 function search() {
   show(
     "Recherche rapide",
@@ -450,6 +729,9 @@ function search() {
   );
   const query = $("#query"),
     targets = [
+      ["Plus", "Nouveau projet", createProject],
+      ["FolderOpen", "Ouvrir un dossier", () => choose()],
+      ["Settings2", "Paramètres", () => settings()],
       ...Object.entries(views).map(([id, [i, label]]) => [
         i,
         label,
@@ -472,7 +754,7 @@ function search() {
       (b, i) =>
         (b.onclick = () => {
           modal.close();
-          found[i][2]();
+          Promise.resolve(found[i][2]()).catch(notice);
         }),
     );
   };
@@ -483,7 +765,8 @@ function search() {
   query.focus();
 }
 async function go(next) {
-  if (!project && next === "assets" && !(await choose())) return;
+  if (!project && next === "agents") next = "home";
+  if (!project && next === "assets" && !(await choose(true))) return;
   dispose();
   dispose = () => {};
   generation++;
@@ -492,15 +775,22 @@ async function go(next) {
   $("#agents").hidden = page !== "agents";
   $("#other").hidden = page === "agents";
   $("#other").replaceChildren();
+  $("#other").scrollTop = 0;
   maxId = "";
-  if (page === "agents") layout();
-  else if (page === "game") game();
+  if (page === "home") home();
+  else if (page === "setup") setup();
+  else if (page === "connect") connect();
+  else if (page === "agents") {
+    layout();
+    sessions.find((s) => !s.el.hidden)?.term.focus();
+  } else if (page === "game") game();
   else if (page === "assets") await library();
 }
 let studioOpen = null,
   checking = false,
   reportPending = false;
 function updateStatus() {
+  showState();
   const live = connected.connected,
     running = connected.running;
   const label = live
@@ -564,12 +854,20 @@ async function poll() {
   try {
     const before = connected.connected;
     connected = await invoke("status");
-    if (page === "game" || studioOpen === null || !connected.running)
+    if (!connected.connected || studioOpen === null)
       studioOpen = await invoke("studio_open").catch(() => null);
+    if (!studioOpen && !connected.connected) {
+      mcpOK = false;
+      mcpNote = "";
+    }
     if (before && !connected.connected) notice("Studio déconnecté");
     if (!before && connected.connected)
       notice("Scène connectée · " + connected.studio);
     updateStatus();
+  } catch (e) {
+    connected = {};
+    updateStatus();
+    throw e;
   } finally {
     checking = false;
   }
@@ -584,17 +882,7 @@ function game() {
  </div><div id="actions" class="line"><button class="secondary" data-inspect="inspect_scene">${icon("Layers")} Lire la scène</button><button class="secondary" data-inspect="audit_scene">${icon("Check")} Vérifier les objets</button></div><pre id="report" hidden></pre><p class="caution">Tous les agents ouverts partagent la scène connectée.</p></div>`;
   updateStatus();
   poll().catch(notice);
-  $("#server").onclick = async ({ currentTarget: b }) => {
-    b.disabled = true;
-    try {
-      connected = await invoke("server", { enabled: !connected.running });
-      updateStatus();
-    } catch (e) {
-      notice(e);
-    } finally {
-      b.disabled = false;
-    }
-  };
+  $("#server").onclick = ({ currentTarget: b }) => toggleServer(b);
   all("[data-inspect]").forEach(
     (b) =>
       (b.onclick = async () => {
@@ -697,8 +985,13 @@ document.addEventListener("click", async (e) => {
   const d = b.dataset;
   try {
     if (d.page) return await go(d.page);
-    if (d.recent !== undefined) return switchProject(recent[d.recent]);
-    if (d.do === "projects") return projectMenu();
+    if (d.recent !== undefined)
+      return await switchProject(projectList()[d.recent]);
+    if (d.tab !== undefined) return await switchProject(projects[d.tab]);
+    if (d.close !== undefined) return closeTab(projects[d.close]);
+    if (d.forget !== undefined) return closeTab(projectList()[d.forget], true);
+    if (d.section) return settings(d.section);
+
     if (d.agent) {
       modal.close();
       return await launch(d.agent);
@@ -716,32 +1009,44 @@ document.addEventListener("click", async (e) => {
         await choose();
         break;
       case "add":
-        if (!project && !(await choose())) break;
+        if (!project && !(await choose(true))) break;
         agents();
         break;
       case "home":
         project = "";
-        await go("agents");
+        await go("home");
+        break;
+      case "return":
+        await go(project ? "agents" : "home");
+        break;
+      case "create":
+        createProject();
         break;
       case "find":
         search();
         break;
       case "settings":
+        modal.close();
         settings();
+        break;
+      case "setup":
+        await go("setup");
+        await refresh();
+        break;
+      case "refresh":
+        await refresh();
+        break;
+      case "done":
+        save("configured3", true);
+        await go(project ? "agents" : "home");
         break;
       case "detect":
-        clis = await invoke("detect");
-        if (
-          !clis.some((c) => c.id === selected && c.installed) ||
-          (selected === "powershell" && !saved("agent"))
-        )
-          selected = clis.find((c) => c.installed)?.id || "powershell";
-        settings();
-        renderEmpty();
+        await detect();
+        if (page === "settings") settings();
         break;
       case "repair":
-        plugin = await invoke("plugin");
-        if ($("#pluginInfo")) $("#pluginInfo").textContent = plugin;
+        await verifyPlugin();
+        notice(plugin);
         break;
       case "reload":
         await go("assets");
@@ -755,18 +1060,19 @@ document.addEventListener("click", async (e) => {
   }
 });
 document.addEventListener("keydown", (e) => {
+  if (page === "setup") return;
   if (e.ctrlKey && e.key.toLowerCase() === "k" && !e.target.closest(".term")) {
     e.preventDefault();
     search();
   }
   if (e.ctrlKey && e.shiftKey && e.code === "KeyN") {
     e.preventDefault();
-    if (!modal.open) $(".add").click();
+    if (!modal.open && project) $(".add").click();
   }
 });
 async function boot() {
   try {
-    recent = saved("recent") || [];
+    recent = (saved("recent") || []).filter((p) => typeof p === "string" && p);
     await listen("terminal-output", ({ payload }) =>
       sessions
         .find((s) => s.id === payload.id)
@@ -782,47 +1088,45 @@ async function boot() {
       }
     });
     const env = await invoke("runtime");
-    clis = await invoke("detect");
-    selected =
-      clis.find((x) => x.installed && x.id === saved("agent"))?.id ||
-      clis.find((x) => x.installed)?.id ||
-      "codex";
-    await go("agents");
-    await poll();
+    $(".version").textContent = env.version;
     if (env.smoke) {
-      await invoke("smoke_done", {
-        ready:
-          clis.length === 6 &&
-          !!$("#start button") &&
-          all(".switch button").length === 2,
-      });
+      await detect();
+      await go("home");
+      await poll();
+      const mounted =
+        !!$("#cards") && !!$("#manage") && !!$(".tools [data-do=create]");
+      await go("setup");
+      const ready =
+        mounted &&
+        clis.length === 6 &&
+        all(".checklist>div").length === 4 &&
+        all(".switch button").length === 2;
+      await invoke("smoke_done", { ready });
       return;
     }
-    try {
-      plugin = await invoke("plugin");
-    } catch (e) {
-      plugin = String(e);
-      notice(e);
+    if (!saved("configured3")) {
+      await go("setup");
+      refresh().catch(notice);
+    } else {
+      await go("home");
+      await Promise.all([detect(), verifyPlugin(), poll()]);
     }
-    updateStatus();
     timer = setInterval(() => {
-      if (connected.running || page === "game") poll().catch(notice);
-    }, 1500);
+      if (
+        connected.running ||
+        (!document.hidden && ["game", "home", "connect"].includes(page))
+      )
+        poll().catch(notice);
+    }, 2300);
   } catch (e) {
+    await go("home");
     notice(e);
-    renderEmpty();
   } finally {
     setTimeout(() => $(".splash")?.remove(), 450);
   }
 }
 window.addEventListener("focus", () => {
-  studioOpen = null;
   if (!checking) poll().catch(notice);
-  invoke("detect")
-    .then((next) => {
-      clis = next;
-      renderHeader();
-    })
-    .catch(notice);
+  if (!diagnosing) detect().catch(notice);
 });
 boot();

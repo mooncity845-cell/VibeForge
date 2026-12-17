@@ -93,6 +93,54 @@ fn turn(mut v: V, rotation: V) -> V {
     }
     v
 }
+// Project a subdivided box onto a smaller box plus a sphere. Adjacent faces
+// share identical boundary coordinates, even on non-uniformly sized objects.
+fn rounded(m: &mut Mesh, size: V, radius: f32, color: V) {
+    let half = size.map(|s| s * 0.5);
+    let extent = half.map(|v| v - radius);
+    let coord = |i: usize, j: usize| {
+        [
+            -half[i],
+            -half[i] + radius * 0.5,
+            -extent[i],
+            extent[i],
+            half[i] - radius * 0.5,
+            half[i],
+        ][j]
+    };
+    for axis in 0..3 {
+        for sign in [-1., 1.] {
+            let u = (axis + 1) % 3;
+            let v = (axis + 2) % 3;
+            let point = |x: usize, y: usize| {
+                let mut p = [0.; 3];
+                p[axis] = sign * half[axis];
+                p[u] = coord(u, x);
+                p[v] = coord(v, y);
+                let center: V = std::array::from_fn(|i| p[i].clamp(-extent[i], extent[i]));
+                let d = sub(p, center);
+                let len = d.iter().map(|x| x * x).sum::<f32>().sqrt();
+                std::array::from_fn(|i| center[i] + radius * d[i] / len)
+            };
+            for x in 0..5 {
+                for y in 0..5 {
+                    let (a, b, c, d) = (
+                        point(x, y),
+                        point(x + 1, y),
+                        point(x + 1, y + 1),
+                        point(x, y + 1),
+                    );
+                    if sign > 0. {
+                        m.quad(a, b, c, d, color)
+                    } else {
+                        m.quad(a, d, c, b, color)
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn compose(a: &Value) -> Result<(Vec<u8>, Value)> {
     let parts = list(a, "parts", 256)?;
     let mut scene = Scene::new();
@@ -111,7 +159,20 @@ pub(super) fn compose(a: &Value) -> Result<(Vec<u8>, Value)> {
         let mut m = Mesh::default();
         let shape = s(p, "shape", "box");
         match shape {
-            "box" => m.cube([0.; 3], size, c),
+            "box" => {
+                let bevel = n(
+                    p,
+                    "bevel",
+                    0.,
+                    0.,
+                    size.into_iter().fold(f32::INFINITY, f32::min) * 0.49,
+                )?;
+                if bevel > 0. {
+                    rounded(&mut m, size, bevel, c)
+                } else {
+                    m.cube([0.; 3], size, c)
+                }
+            }
             "cylinder" | "sphere" | "cone" | "lathe" => {
                 let seg = whole(p, "segments", 24, 6, 64)?;
                 let rings = match shape {
@@ -411,6 +472,7 @@ pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
     let rough = n(a, "roughness", 0.52, 0.1, 0.9)?;
     let water = n(a, "water", 0.23, 0., 0.9)?;
     let erosion = whole(a, "erosion", 4, 0, 32)?;
+    let a_smooth = a["smoothNormals"].as_bool().unwrap_or(true);
     let island = a["island"].as_bool().unwrap_or(true);
     let stride = r + 1;
     let mut heights = vec![0.; stride * stride];
@@ -462,6 +524,22 @@ pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
             d * ((i / stride) as f32 / r as f32 - 0.5),
         ]
     };
+    // Estimate a shared normal at each lattice point from the eroded heights.
+    let normals: Vec<V> = (0..heights.len())
+        .map(|i| {
+            let x = i % stride;
+            let z = i / stride;
+            let dz = sub(
+                pt(if z < r { i + stride } else { i }),
+                pt(if z > 0 { i - stride } else { i }),
+            );
+            let dx = sub(
+                pt(if x < r { i + 1 } else { i }),
+                pt(if x > 0 { i - 1 } else { i }),
+            );
+            normal([0.; 3], dz, dx)
+        })
+        .collect();
     let mut scene = Scene::new();
     for z in 0..r {
         for x in 0..r {
@@ -482,7 +560,21 @@ pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
             } else {
                 [0.095 + 0.18 * rise, 0.25 + 0.17 * rise, 0.082]
             };
-            scene.0[5].quad(a, b, c, end, color.map(|v| v * shade));
+            let ground = &mut scene.0[5];
+            let start = ground.normal.len();
+            ground.quad(a, b, c, end, color.map(|v| v * shade));
+            if a_smooth {
+                for (out, id) in ground.normal[start..].chunks_exact_mut(3).zip([
+                    k,
+                    k + stride,
+                    k + stride + 1,
+                    k,
+                    k + stride + 1,
+                    k + 1,
+                ]) {
+                    out.copy_from_slice(&normals[id]);
+                }
+            }
         }
     }
     if water > 0. {

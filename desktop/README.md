@@ -1,13 +1,25 @@
-# VibeForge 2 · alpha 2 pour Windows x64
+# VibeForge 2 · alpha 3 pour Windows x64
 
 VibeForge rassemble des terminaux interactifs, sept générateurs paramétriques et une liaison facultative avec Roblox Studio. L’application utilise Tauri et le composant WebView2 de Windows. Elle n’embarque ni Chromium, ni les assistants, ni leurs modèles.
 
 ## Démarrer
 
 1. Dans [Actions → VibeForge 2 • Windows](https://github.com/mooncity845-cell/VibeForge/actions/workflows/v2.yml?query=branch%3Av2), ouvre une compilation réussie de la branche `v2`. Connecte-toi à GitHub pour télécharger l’archive **VibeForge-2-Windows-x64**. Les archives sont conservées 30 jours.
-2. Extrais le ZIP. Vérifie la provenance de l’installateur avant de lancer le fichier `x64-setup.exe`. Cette alpha est non signée. Tu peux comparer le résultat de `Get-FileHash .\VibeForge_2.0.0-alpha.2_x64-setup.exe` avec le SHA-256 du journal de compilation. L’installation concerne ton compte Windows. Si WebView2 manque, sa récupération nécessite Internet.
-3. Lance VibeForge et choisis le dossier de ton jeu. Le premier lancement installe le plugin local. Pour générer des fichiers avec un agent, tu peux choisir un dossier vide et laisser le serveur éteint.
+2. Extrais le ZIP. Vérifie la provenance de l’installateur avant de lancer le fichier `x64-setup.exe`. Cette alpha est non signée. Tu peux comparer le résultat de `Get-FileHash .\VibeForge_2.0.0-alpha.3_x64-setup.exe` avec le SHA-256 du journal de compilation. L’installation concerne ton compte Windows. Si WebView2 manque, sa récupération nécessite Internet.
+3. Lance VibeForge, consulte le diagnostic et clique sur **Continuer**. Ouvre un dossier existant ou choisis **Nouveau projet** pour créer un dossier local vide. Le premier lancement installe le plugin local. Pour générer des fichiers avec un agent, tu peux choisir un dossier vide et laisser le serveur éteint.
 4. Si tu as déjà un CLI installé, choisis **Ajouter un agent**. Connecte-toi dans le terminal de ce fournisseur si nécessaire. Les comptes, quotas et conditions restent ceux du fournisseur. VibeForge ne demande aucune clé API. La présence d’un exécutable ne confirme ni la connexion ni les droits de ton compte.
+
+## Accueil et diagnostic
+
+Les onglets gardent les sessions ouvertes pendant la navigation. La croix sur une carte retire le projet de l’historique sans supprimer son dossier. Ferme ses terminaux avant de le retirer. Les cartes indiquent les sessions locales, sans supposer de correspondance avec une place Roblox.
+
+Le diagnostic distingue la présence de Studio, son processus, le plugin et la réponse du serveur MCP. Si Studio est ouvert, VibeForge recherche StudioMCP.exe dans la dernière installation locale standard de Studio et demande la liste des outils par les flux standard. Le processus de diagnostic est fermé après le test avec un délai de réponse de six secondes. Ce test facultatif ne lance aucune action sur la scène. Les installations personnalisées ou utilisant uniquement un lanceur peuvent ne pas être reconnues. Voir la [documentation Roblox](https://create.roblox.com/docs/fr-fr/studio/mcp). Pour refaire le test, ouvre **Paramètres → Roblox Studio → Diagnostic complet**.
+
+L’étape de connexion du projet vérifie successivement le dossier, le serveur local et la liaison du plugin. **Continuer sans attendre** ouvre les agents même si Studio est fermé. Le serveur reste actif jusqu’à son arrêt manuel ou la fermeture de VibeForge.
+
+## Améliorations de l’alpha 3
+
+Les sept outils acceptent de nouvelles options dans les [exemples testés](tests/recipes.json). Les boîtes peuvent avoir des bords arrondis avec `bevel` et le terrain des normales lissées avec `smoothNormals`. Les éléments 2D acceptent une rotation et un alignement. Les pistes d’animation acceptent l’interpolation cubique monotone. Les particules ont une montée progressive et une opacité maximale. Les sons et les notes acceptent le vibrato et un filtre passe-bas à fréquence variable. Les fichiers restent procéduraux.
 
 ## Agents
 

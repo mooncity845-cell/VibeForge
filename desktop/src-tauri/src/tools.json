@@ -591,6 +591,12 @@
                 },
                 "minItems": 1,
                 "maxItems": 512
+              },
+              "bevel": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 490,
+                "description": "Box edge radius in metres. At most 49% of the shortest side. Rounded boxes cost 300 triangles."
               }
             },
             "required": [
@@ -661,6 +667,10 @@
         },
         "island": {
           "type": "boolean"
+        },
+        "smoothNormals": {
+          "type": "boolean",
+          "description": "Smooth terrain lighting across adjacent cells. Default true."
         }
       },
       "required": [],
@@ -759,6 +769,20 @@
                 "type": "number",
                 "minimum": 0,
                 "maximum": 100
+              },
+              "align": {
+                "type": "string",
+                "enum": [
+                  "left",
+                  "center",
+                  "right"
+                ]
+              },
+              "rotation": {
+                "type": "number",
+                "minimum": -180,
+                "maximum": 180,
+                "description": "Clockwise degrees around element centre"
               }
             },
             "required": [
@@ -869,7 +893,8 @@
           "type": "string",
           "enum": [
             "linear",
-            "smooth"
+            "smooth",
+            "cubic"
           ]
         }
       },
@@ -1006,6 +1031,18 @@
                 },
                 "minItems": 3,
                 "maxItems": 3
+              },
+              "fadeIn": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 0.9,
+                "description": "Fraction of lifetime before peak opacity"
+              },
+              "opacity": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "Peak opacity"
               }
             },
             "required": [
@@ -1118,6 +1155,18 @@
                 "type": "number",
                 "minimum": 20,
                 "maximum": 9000
+              },
+              "vibrato": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 120,
+                "description": "Pitch modulation depth in cents"
+              },
+              "vibratoHz": {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 20,
+                "description": "Modulation frequency in Hz"
               }
             },
             "required": [
@@ -1126,6 +1175,12 @@
           },
           "minItems": 1,
           "maxItems": 24
+        },
+        "endCutoff": {
+          "type": "number",
+          "minimum": 50,
+          "maximum": 10000,
+          "description": "Sweep the low pass filter to this frequency by the end"
         }
       },
       "required": [],
@@ -1232,6 +1287,18 @@
                 "type": "integer",
                 "minimum": 12,
                 "maximum": 108
+              },
+              "vibrato": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 120,
+                "description": "Pitch modulation depth in cents"
+              },
+              "vibratoHz": {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 20,
+                "description": "Modulation frequency in Hz"
               }
             },
             "required": [
@@ -1242,6 +1309,12 @@
           },
           "minItems": 1,
           "maxItems": 384
+        },
+        "endCutoff": {
+          "type": "number",
+          "minimum": 50,
+          "maximum": 10000,
+          "description": "Sweep the low pass filter to this frequency by the end"
         }
       },
       "required": [],

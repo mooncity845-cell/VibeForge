@@ -13,9 +13,18 @@
         "position": [0, 4, 0],
         "size": [2, 1, 2],
         "profile": [
-          { "y": -0.5, "radius": 0.5 },
-          { "y": 0.2, "radius": 0.2 },
-          { "y": 0.5, "radius": 0 }
+          {
+            "y": -0.5,
+            "radius": 0.5
+          },
+          {
+            "y": 0.2,
+            "radius": 0.2
+          },
+          {
+            "y": 0.5,
+            "radius": 0
+          }
         ],
         "material": "wood"
       },
@@ -30,7 +39,8 @@
         "size": [1, 0.06, 0.2],
         "count": 4,
         "step": [0, 0, 0.22],
-        "position": [0, 0, -0.33]
+        "position": [0, 0, -0.33],
+        "bevel": 0.018
       }
     ]
   },
@@ -41,7 +51,8 @@
     "island": true,
     "roughness": 0.45,
     "erosion": 8,
-    "name": "Archipel"
+    "name": "Archipel",
+    "smoothNormals": true
   },
   "2d": {
     "elements": [
@@ -63,7 +74,8 @@
         "y": 0.41,
         "w": 0.38,
         "h": 0.1,
-        "fontSize": 24
+        "fontSize": 24,
+        "align": "center"
       },
       {
         "name": "objectif",
@@ -82,16 +94,32 @@
       {
         "joint": "LeftLowerArm",
         "keys": [
-          { "time": 0 },
-          { "time": 1, "rotation": [-80, 0, 0] },
-          { "time": 2 }
+          {
+            "time": 0
+          },
+          {
+            "time": 1,
+            "rotation": [-80, 0, 0]
+          },
+          {
+            "time": 2
+          }
         ]
       },
       {
         "joint": "UpperTorso",
-        "keys": [{ "time": 0 }, { "time": 1, "rotation": [0, -30, 0] }]
+        "keys": [
+          {
+            "time": 0
+          },
+          {
+            "time": 1,
+            "rotation": [0, -30, 0]
+          }
+        ]
       }
-    ]
+    ],
+    "easing": "cubic"
   },
   "vfx": {
     "emitters": [
@@ -99,7 +127,9 @@
         "preset": "magic",
         "size": 0.23,
         "endColor": [1, 0.1, 0.05],
-        "spread": 65
+        "spread": 65,
+        "opacity": 0.85,
+        "fadeIn": 0.1
       },
       {
         "preset": "sparks",
@@ -115,9 +145,25 @@
   "music": {
     "bpm": 96,
     "notes": [
-      { "midi": 55, "wave": "triangle", "start": 0, "length": 2 },
-      { "midi": 62, "wave": "bell", "start": 0, "length": 2 },
-      { "midi": 67, "wave": "bell", "start": 1, "length": 2 }
+      {
+        "midi": 55,
+        "wave": "triangle",
+        "start": 0,
+        "length": 2
+      },
+      {
+        "midi": 62,
+        "wave": "bell",
+        "start": 0,
+        "length": 2,
+        "vibrato": 18
+      },
+      {
+        "midi": 67,
+        "wave": "bell",
+        "start": 1,
+        "length": 2
+      }
     ],
     "duration": 2,
     "delay": 0.23,
@@ -125,7 +171,11 @@
   },
   "sfx": {
     "layers": [
-      { "wave": "noise", "length": 0.6, "decay": 9 },
+      {
+        "wave": "noise",
+        "length": 0.6,
+        "decay": 9
+      },
       {
         "wave": "sine",
         "length": 0.75,
@@ -134,6 +184,7 @@
         "decay": 6
       }
     ],
-    "duration": 1
+    "duration": 1,
+    "endCutoff": 300
   }
 }

@@ -20,18 +20,22 @@ pub(super) fn layout(a: &Value, w: f32, h: f32) -> Result<Value> {
         if x + width > 1.00001 || y + height > 1.00001 {
             return Err("Un élément dépasse de l’écran".into());
         }
+        let align = s(e, "align", "center");
+        if !matches!(align, "left" | "center" | "right") {
+            return Err("Alignement invalide".into());
+        }
         let name = clean_name(e, &format!("Item_{}", out.len() + 1));
         if out.iter().any(|o: &Value| o["name"] == name) {
             return Err("Nom de calque en double".into());
         }
-        out.push(json!({"name":name,"type":kind,"color":color,"x":x,"y":y,"w":width,"h":height,"fontSize":n(e,"fontSize",18.,8.,90.)?,"radius":n(e,"radius",0.,0.,100.)?,"text":s(e,"text","").chars().take(120).collect::<String>(),"value":n(e,"value",1.,0.,1.)?}))
+        out.push(json!({"name":name,"type":kind,"align":align,"rotation":n(e,"rotation",0.,-180.,180.)?,"color":color,"x":x,"y":y,"w":width,"h":height,"fontSize":n(e,"fontSize",18.,8.,90.)?,"radius":n(e,"radius",0.,0.,100.)?,"text":s(e,"text","").chars().take(120).collect::<String>(),"value":n(e,"value",1.,0.,1.)?}))
     }
     Ok(
         json!({"version":2,"name":clean_name(a,"Interface"),"width":w,"height":h,"elements":out,"preset":"custom"}),
     )
 }
 type Key = (f32, V, V);
-fn sample(keys: &[Key], t: f32, smooth: bool) -> (V, V) {
+fn sample(keys: &[Key], t: f32, easing: &str) -> (V, V) {
     let i = keys.partition_point(|k| k.0 < t);
     if i == 0 {
         return (keys[0].1, keys[0].2);
@@ -42,9 +46,39 @@ fn sample(keys: &[Key], t: f32, smooth: bool) -> (V, V) {
     }
     let b = keys[i];
     let x = (t - a.0) / (b.0 - a.0);
-    let k = if smooth { x * x * (3. - 2. * x) } else { x };
-    let mix = |u: V, v: V| std::array::from_fn(|i| u[i] + (v[i] - u[i]) * k);
-    (mix(a.1, b.1), mix(a.2, b.2))
+    let k = if easing == "smooth" {
+        x * x * (3. - 2. * x)
+    } else {
+        x
+    };
+    let mix = |get: fn(Key) -> V| {
+        std::array::from_fn(|j| {
+            let u = get(a)[j];
+            let v = get(b)[j];
+            if easing != "cubic" {
+                return u + (v - u) * k;
+            }
+            // Monotone cubic Hermite. Limit tangents at direction changes.
+            let tangent = |idx: usize| {
+                if idx == 0 || idx + 1 == keys.len() {
+                    return 0.;
+                }
+                let slope = |l: Key, r: Key| (get(r)[j] - get(l)[j]) / (r.0 - l.0).max(1e-6);
+                let d0 = slope(keys[idx - 1], keys[idx]);
+                let d1 = slope(keys[idx], keys[idx + 1]);
+                if d0 * d1 <= 0. {
+                    0.
+                } else {
+                    2. * d0 * d1 / (d0 + d1)
+                }
+            };
+            let blend = x * x * (3. - 2. * x);
+            (u + (v - u) * blend
+                + (b.0 - a.0) * x * (1. - x) * ((1. - x) * tangent(i - 1) - x * tangent(i)))
+            .clamp(u.min(v), u.max(v))
+        })
+    };
+    (mix(|k| k.1), mix(|k| k.2))
 }
 pub(super) fn animate(a: &Value, rig: &str, duration: f32) -> Result<Value> {
     let joints: &[(&str, &str)] = if rig == "R15" {
@@ -99,7 +133,11 @@ pub(super) fn animate(a: &Value, rig: &str, duration: f32) -> Result<Value> {
         }
         curves.insert(name, keys);
     }
-    let smooth = s(a, "easing", "smooth") == "smooth";
+    let easing = s(a, "easing", "smooth");
+    if !matches!(easing, "linear" | "smooth" | "cubic") {
+        return Err("Interpolation invalide".into());
+    }
+    let smooth = easing != "linear";
     times.sort_by(f32::total_cmp);
     times.dedup();
     if times.len() > 50 {
@@ -120,7 +158,7 @@ pub(super) fn animate(a: &Value, rig: &str, duration: f32) -> Result<Value> {
         for &(name, parent) in joints {
             let (r, p) = curves
                 .get(name)
-                .map(|keys| sample(keys, t, smooth))
+                .map(|keys| sample(keys, t, easing))
                 .unwrap_or(([0.; 3], [0.; 3]));
             poses.push(json!({"name":name,"parent":parent,"rotation":r,"position":p}))
         }
@@ -143,6 +181,13 @@ pub(super) fn effects(a: &Value) -> Result<Value> {
             ("spread", 35., 0., 180.),
             ("light", 0.6, 0., 1.),
             ("drag", 0., 0., 15.),
+            (
+                "opacity",
+                if obj["preset"] == "smoke" { 0.4 } else { 1. },
+                0.,
+                1.,
+            ),
+            ("fadeIn", 0., 0., 0.9),
         ] {
             obj[k] = json!(n(src, k, def, min, max)?)
         }
@@ -192,6 +237,8 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
         let release = n(v, "release", 0.09, 0., 5.)?.max(0.001);
         let decay = n(v, "decay", 1.3, 0., 60.)?;
         let wave = s(v, "wave", "sine");
+        let cents = n(v, "vibrato", 0., 0., 120.)?;
+        let rate = n(v, "vibratoHz", 5., 0.1, 20.)?;
         let mut phase = 0f32;
         let length = (len * sr as f32) as usize;
         budget += length;
@@ -205,7 +252,12 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
             .enumerate()
         {
             let t = i as f32 / sr as f32;
-            phase = (phase + (hz + (end - hz) * t / len) / sr as f32).fract();
+            let pitch = if cents > 0. {
+                2f32.powf(cents * (t * rate * std::f32::consts::TAU).sin() / 1200.)
+            } else {
+                1.
+            };
+            phase = (phase + pitch * (hz + (end - hz) * t / len) / sr as f32).fract();
             let sine = (phase * std::f32::consts::TAU).sin();
             let y = match wave {
                 "sine" => sine,
@@ -229,9 +281,16 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
     let feedback = n(a, "feedback", 0.32, 0., 0.85)?;
     let lag = (delay * sr as f32) as usize;
     let cutoff = n(a, "cutoff", 9500., 50., 10000.)?;
-    let alpha = 1. - (-std::f32::consts::TAU * cutoff / sr as f32).exp();
+    let end_cutoff = n(a, "endCutoff", cutoff, 50., 10000.)?;
+    let coeff = |f: f32| 1. - (-std::f32::consts::TAU * f / sr as f32).exp();
+    let start_alpha = coeff(cutoff);
     let mut filtered = 0.;
     for i in 0..count {
+        let alpha = if cutoff == end_cutoff {
+            start_alpha
+        } else {
+            coeff(cutoff + (end_cutoff - cutoff) * i as f32 / count as f32)
+        };
         filtered += alpha * (samples[i] - filtered);
         samples[i] = filtered;
         if lag > 0 && i >= lag {
@@ -250,4 +309,46 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
     let (bytes, mut meta) = pack_wave(pcm, dur, sr, bpm, "custom")?;
     meta["voices"] = json!(voices.len());
     Ok((bytes, meta))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cubic_passes_through_keys_without_overshoot() {
+        let keys = [
+            (0., [0.; 3], [0.; 3]),
+            (1., [25.; 3], [1.; 3]),
+            (2., [50.; 3], [0.; 3]),
+        ];
+        let (r, p) = sample(&keys, 0.5, "cubic");
+        assert!(r[0] < 12.5 && r[0] > 0.);
+        assert_eq!(p, [0.5; 3]);
+        assert_eq!(sample(&keys, 1., "cubic").0, [25.; 3]);
+    }
+    #[test]
+    fn modulation_changes_samples() {
+        for music in [false, true] {
+            let k = if music { "notes" } else { "layers" };
+            let mut a = json!({"duration":1.0,k:[{}]});
+            let b = audio(&a, music).unwrap().0;
+            a[k][0]["vibrato"] = json!(32);
+            let c = audio(&a, music).unwrap().0;
+            assert_ne!(b, c);
+            a["endCutoff"] = json!(150);
+            assert_ne!(c, audio(&a, music).unwrap().0)
+        }
+    }
+    #[test]
+    fn rounded_shapes_and_terrain() {
+        let (_, m) = geometry::compose(&json!({"parts":[{"shape":"box","bevel":0.1}]})).unwrap();
+        assert_eq!(m["triangles"], 300);
+        assert!(geometry::compose(&json!({"parts":[{"shape":"box","bevel":0.6}]})).is_err());
+        let land = |smooth: bool| {
+            geometry::terrain(&json!({"resolution":10,"smoothNormals":smooth}))
+                .unwrap()
+                .0
+        };
+        assert_ne!(land(true), land(false))
+    }
 }

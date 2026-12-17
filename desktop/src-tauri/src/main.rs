@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod engine;
 mod mcp;
+mod setup;
 mod sync;
 mod terminal;
 
@@ -160,6 +161,10 @@ fn main() {
             server,
             status,
             studio_open,
+            studio_install,
+            test_studio_mcp,
+            create_project,
+            check_project,
             assets,
             read_asset,
             folder,
@@ -179,4 +184,23 @@ fn main() {
 #[tauri::command]
 fn runtime() -> Value {
     json!({"smoke":std::env::args().nth(1).as_deref()==Some("--smoke"),"version":env!("CARGO_PKG_VERSION")})
+}
+
+#[tauri::command]
+async fn studio_install() -> Value {
+    setup::info()
+}
+#[tauri::command]
+async fn test_studio_mcp() -> VfResult<usize> {
+    tauri::async_runtime::spawn_blocking(setup::probe)
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn create_project(parent: String, name: String) -> VfResult<String> {
+    setup::create(&parent, &name)
+}
+#[tauri::command]
+async fn check_project(project: String) -> VfResult<()> {
+    engine::project(&project).map(|_| ())
 }

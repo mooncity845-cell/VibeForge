@@ -59,7 +59,7 @@ pub fn serve(root: &str) {
                     Some(v @ ("2024-11-05" | "2025-03-26" | "2025-06-18")) => v,
                     _ => "2025-11-25",
                 };
-                result["result"] = json!({"protocolVersion":v,"capabilities":{"tools":{}},"serverInfo":{"name":"vibeforge","version":"2.0.0-alpha.2"},"instructions":"Use forge_* directly to create local assets from natural language. For original work prefer custom parts, elements, tracks, emitters, layers or notes over presets. Use metres for GLB geometry. Look at list_assets before reusing outputs. Call studio_status before Studio actions. Use insert_asset for UI, animation and VFX. GLB/WAV require manual import. Report the actual result."});
+                result["result"] = json!({"protocolVersion":v,"capabilities":{"tools":{}},"serverInfo":{"name":"vibeforge","version":"2.0.0-alpha.3"},"instructions":"Use forge_* directly to create local assets from natural language. For original work prefer custom parts, elements, tracks, emitters, layers or notes over presets. Use metres for GLB geometry. Look at list_assets before reusing outputs. Call studio_status before Studio actions. Use insert_asset for UI, animation and VFX. GLB/WAV require manual import. Report the actual result."});
             }
             "ping" => result["result"] = json!({}),
             "tools/list" => result["result"] = json!({"tools":tools}),

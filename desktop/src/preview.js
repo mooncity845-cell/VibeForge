@@ -13,13 +13,20 @@ function screen(host, p) {
       color = /^#[\da-f]{6}$/i.test(item.color) ? item.color : "#ffffff";
     const { x, y, w, h, type } = item;
     Object.assign(n.style, {
+      transform: "rotate(" + Number(item.rotation || 0) + "deg)",
+      justifyItems:
+        item.align === "left"
+          ? "start"
+          : item.align === "right"
+            ? "end"
+            : "center",
       left: percent(x),
       top: percent(y),
       width: percent(w),
       height: percent(h),
       fontSize: (100 * (item.fontSize || 16)) / p.width + "cqw",
       borderRadius:
-        (100 * (item.radius || (type === "button" ? 8 : 0))) / p.width + "cqw",
+        (100 * (item.radius ?? (type === "button" ? 8 : 0))) / p.width + "cqw",
     });
     if (type === "label") n.style.color = color;
     else if (type === "bar")
@@ -142,7 +149,10 @@ function particles(host, p) {
           Math.round(255 * (v * (1 - f) + (p.endColor || p.color)[k] * f)),
         );
         ctx.fillStyle = "rgb(" + color.join(",") + ")";
-        ctx.globalAlpha = (1 - f) * (smoke ? 0.15 : 0.85);
+        const fade = p.fadeIn || 0;
+        ctx.globalAlpha =
+          (f < fade ? f / fade : (1 - f) / (1 - fade)) *
+          (p.opacity ?? (smoke ? 0.4 : 1));
         const radius =
           p.size == null
             ? smoke

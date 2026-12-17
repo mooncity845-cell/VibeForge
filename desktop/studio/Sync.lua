@@ -183,7 +183,13 @@ local function emit(p,a)
         emitter.LightEmission=a.light
         emitter.Drag=a.drag
         emitter.Acceleration=vec(a.acceleration)
-        emitter.Transparency=NumberSequence.new(a.preset=="smoke" and 0.6 or 0,1)
+        local opacity=math.clamp(tonumber(a.opacity) or (a.preset=="smoke" and 0.4 or 1),0,1)
+        local fade=math.clamp(tonumber(a.fadeIn) or 0,0,0.9)
+        if fade>0 then
+            emitter.Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,1),NumberSequenceKeypoint.new(fade,1-opacity),NumberSequenceKeypoint.new(1,1)})
+        else
+            emitter.Transparency=NumberSequence.new(1-opacity,1)
+        end
     end
     emitter.Parent=p
 end
@@ -235,6 +241,7 @@ handlers.create_ui=function(a)
         box.Position=UDim2.fromScale(fraction(item.x),fraction(item.y))
         box.Size=UDim2.fromScale(fraction(item.w),fraction(item.h))
         box.BorderSizePixel=0
+        box.Rotation=math.clamp(tonumber(item.rotation) or 0,-180,180)
         box.ZIndex=i
         local fill=Color3.fromHex(item.color or "#90EDC2")
         box.BackgroundColor3=fill
@@ -242,6 +249,7 @@ handlers.create_ui=function(a)
             box.Font=Enum.Font.GothamMedium
             box.Text=tostring(item.text or ""):sub(1,150)
             box.TextWrapped=true
+            box.TextXAlignment=item.align=="left" and Enum.TextXAlignment.Left or item.align=="right" and Enum.TextXAlignment.Right or Enum.TextXAlignment.Center
             box.TextSize=math.clamp(tonumber(item.fontSize) or 16,8,90)
             if kind=="label" then
                 box.BackgroundTransparency=1
