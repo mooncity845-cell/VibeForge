@@ -37,12 +37,17 @@ pub fn run(action: &str, lang: &str, pcm: &str) -> Result<Value> {
                 .map(std::path::PathBuf::from)
                 .ok_or("Windows requis")?
                 .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-            let status = hidden(Command::new(ps).current_dir(&root).args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                include_str!("voice.ps1"),
-            ]))
+            let status = hidden(
+                Command::new(ps)
+                    .env_remove("PSModulePath")
+                    .current_dir(&root)
+                    .args([
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-Command",
+                        include_str!("voice.ps1"),
+                    ]),
+            )
             .stderr(Stdio::piped())
             .output()
             .map_err(|e| e.to_string())?;
