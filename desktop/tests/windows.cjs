@@ -38,7 +38,7 @@ try {
     ["tools/list", {}],
     ...["3d", "world", "2d", "animation", "vfx", "music", "sfx"].map((kind) => [
       "tools/call",
-      { name: "forge_" + kind, arguments: {} },
+      { name: "forge_" + kind, arguments: require("./recipes.json")[kind] },
     ]),
     ["tools/call", { name: "list_assets", arguments: {} }],
   ];

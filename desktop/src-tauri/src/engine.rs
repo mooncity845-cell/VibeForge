@@ -231,113 +231,79 @@ impl Mesh {
             }
         }
     }
-    fn glb(&self) -> Result<Vec<u8>> {
-        if self.p.is_empty() {
-            return Err("Maillage vide".into());
+}
+#[path = "geometry.rs"]
+mod geometry;
+fn list<'a>(a: &'a Value, k: &str, max: usize) -> Result<&'a Vec<Value>> {
+    a[k].as_array()
+        .filter(|v| !v.is_empty() && v.len() <= max)
+        .ok_or_else(|| format!("{k} doit contenir 1 à {max} éléments"))
+}
+fn whole(a: &Value, k: &str, default: usize, min: usize, max: usize) -> Result<usize> {
+    let v = n(a, k, default as f32, min as f32, max as f32)?;
+    if v.fract() != 0. {
+        return Err(format!("{k} doit être entier"));
+    }
+    Ok(v as usize)
+}
+fn triple(v: &Value, min: f32, max: f32) -> Result<V> {
+    let arr = v
+        .as_array()
+        .filter(|v| v.len() == 3)
+        .ok_or("Vecteur à trois valeurs requis")?;
+    let mut out = [0.; 3];
+    for (i, x) in arr.iter().enumerate() {
+        let v = x.as_f64().ok_or("Nombre requis")? as f32;
+        if !(min..=max).contains(&v) {
+            return Err("Vecteur hors limites".into());
         }
-        let mut lo = [f32::INFINITY; 3];
-        let mut hi = [f32::NEG_INFINITY; 3];
-        for p in self.p.chunks_exact(3) {
-            for i in 0..3 {
-                lo[i] = lo[i].min(p[i]);
-                hi[i] = hi[i].max(p[i]);
-            }
-        }
-        let mut bin = Vec::<u8>::new();
-        let mut views = Vec::new();
-        for a in [&self.p, &self.normal, &self.color] {
-            let start = bin.len();
-            for x in a {
-                bin.extend(x.to_le_bytes());
-            }
-            views.push(
-                json!({"buffer":0,"byteOffset":start,"byteLength":bin.len()-start,"target":34962}),
-            );
-        }
-        let count = self.p.len() / 3;
-        let gltf = json!({"asset":{"version":"2.0","generator":"VibeForge Forge3D"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"COLOR_0":2},"material":0,"mode":4}]}],"materials":[{"pbrMetallicRoughness":{"metallicFactor":0.08,"roughnessFactor":0.76},"doubleSided":true}],"buffers":[{"byteLength":bin.len()}],"bufferViews":views,"accessors":[{"bufferView":0,"componentType":5126,"count":count,"type":"VEC3","min":lo,"max":hi},{"bufferView":1,"componentType":5126,"count":count,"type":"VEC3"},{"bufferView":2,"componentType":5126,"count":count,"type":"VEC3"}]});
-        let mut j = serde_json::to_vec(&gltf).map_err(err)?;
-        while j.len() % 4 != 0 {
-            j.push(b' ')
-        }
-        while bin.len() % 4 != 0 {
-            bin.push(0)
-        }
-        let mut out = b"glTF".to_vec();
-        out.extend(2u32.to_le_bytes());
-        out.extend(((12 + 8 + j.len() + 8 + bin.len()) as u32).to_le_bytes());
-        out.extend((j.len() as u32).to_le_bytes());
-        out.extend(0x4e4f534au32.to_le_bytes());
-        out.extend(j);
-        out.extend((bin.len() as u32).to_le_bytes());
-        out.extend(0x004e4942u32.to_le_bytes());
-        out.extend(bin);
-        Ok(out)
+        out[i] = v
+    }
+    Ok(out)
+}
+fn vector(a: &Value, k: &str, default: V, min: f32, max: f32) -> Result<V> {
+    match a.get(k) {
+        Some(v) => triple(v, min, max),
+        None => Ok(default),
     }
 }
+fn encode_glb(gltf: Value, mut bin: Vec<u8>) -> Result<Vec<u8>> {
+    let mut j = serde_json::to_vec(&gltf).map_err(err)?;
+    while j.len() % 4 != 0 {
+        j.push(b' ')
+    }
+    while bin.len() % 4 != 0 {
+        bin.push(0)
+    }
+    let mut out = b"glTF".to_vec();
+    out.extend(2u32.to_le_bytes());
+    out.extend(((12 + 8 + j.len() + 8 + bin.len()) as u32).to_le_bytes());
+    out.extend((j.len() as u32).to_le_bytes());
+    out.extend(0x4e4f534au32.to_le_bytes());
+    out.extend(j);
+    out.extend((bin.len() as u32).to_le_bytes());
+    out.extend(0x004e4942u32.to_le_bytes());
+    out.extend(bin);
+    Ok(out)
+}
 fn mesh(a: &Value, terrain: bool) -> Result<(Vec<u8>, Value)> {
-    let mut m = Mesh::default();
+    if terrain {
+        return geometry::terrain(a);
+    }
+    if a.get("parts").is_some() {
+        return geometry::compose(a);
+    }
+    let preset = s(a, "preset", "building");
+    if preset == "building" {
+        return geometry::building(a);
+    }
+    let mut scene = geometry::Scene::new();
+    let m = &mut scene.0[7];
     let w = n(a, "width", 8., 1., 100.)?;
     let h = n(a, "height", 8., 1., 80.)?;
     let d = n(a, "depth", 6., 1., 100.)?;
     let c = rgb(a, "color", [0.62, 0.73, 0.68])?;
-    let preset = if terrain {
-        "terrain"
-    } else {
-        s(a, "preset", "building")
-    };
     match preset {
-        "building" => {
-            let floors = n(a, "floors", 3., 1., 12.)?.round() as usize;
-            let fh = h / floors as f32;
-            m.cube([0., 0.15, 0.], [w + 0.9, 0.30, d + 0.9], [0.28, 0.31, 0.32]);
-            m.cube([0., h / 2., d / 2. - 0.15], [w, h, 0.30], c);
-            for side in [-1., 1.] {
-                m.cube([side * (w / 2. - 0.15), h / 2., 0.], [0.30, h, d], c);
-            }
-            let bays = (w / 2.5).round().clamp(2., 20.) as usize;
-            let bay = w / bays as f32;
-            for floor in 0..floors {
-                let y = floor as f32 * fh;
-                m.cube([0., y + 0.09, 0.], [w, 0.18, d], c);
-                m.cube(
-                    [0., y + fh - 0.18, -d / 2.],
-                    [w + 0.15, 0.35, 0.55],
-                    [0.25, 0.29, 0.28],
-                );
-                for i in 0..bays {
-                    let x = -w / 2. + (i as f32 + 0.5) * bay;
-                    let entry = floor == 0 && i == bays / 2;
-                    m.cube(
-                        [x - bay / 2. + 0.10, y + fh / 2., -d / 2.],
-                        [0.20, fh, 0.58],
-                        c,
-                    );
-                    if !entry {
-                        m.cube(
-                            [x, y + fh * 0.52, -d / 2. + 0.05],
-                            [bay - 0.25, fh * 0.69, 0.16],
-                            [0.20, 0.39, 0.45],
-                        );
-                        m.cube(
-                            [x, y + fh * 0.10, -d / 2.],
-                            [bay - 0.22, fh * 0.20, 0.35],
-                            c,
-                        );
-                    }
-                }
-            }
-            m.cube(
-                [0., h + 0.22, 0.],
-                [w + 0.45, 0.44, d + 0.45],
-                [0.31, 0.36, 0.36],
-            );
-            m.cube(
-                [0., fh * 0.85, -d / 2. - 1.15],
-                [w * 0.6, 0.18, 2.4],
-                [0.25, 0.28, 0.28],
-            );
-        }
         "crate" => {
             m.cube([0., h / 2., 0.], [w, h, d], c);
             for t in [-1., 1.] {
@@ -430,38 +396,12 @@ fn mesh(a: &Value, terrain: bool) -> Result<(Vec<u8>, Value)> {
                 );
             }
         }
-        "terrain" => {
-            let res = n(a, "resolution", 40., 8., 96.)?.round() as usize;
-            let seed = n(a, "seed", 7., 0., 100000.)?;
-            let pt = |i: usize, j: usize| {
-                let x = w * (i as f32 / res as f32 - 0.5);
-                let z = d * (j as f32 / res as f32 - 0.5);
-                let u = x / w;
-                let v = z / d;
-                let y = (0.50
-                    + (u * 12. + seed).sin() * 0.16
-                    + (v * 16. + seed * 0.6).cos() * 0.13
-                    + (u * 14. + v * 10.).sin() * 0.11)
-                    * h;
-                [x, y, z]
-            };
-            for i in 0..res {
-                for j in 0..res {
-                    let p = pt(i, j);
-                    let t = (p[1] / h).clamp(0., 1.);
-                    let col = [0.13 + t * 0.38, 0.26 + t * 0.34, 0.14 + t * 0.25];
-                    m.quad(p, pt(i, j + 1), pt(i + 1, j + 1), pt(i + 1, j), col);
-                }
-            }
-        }
         _ => return Err("Preset 3D inconnu".into()),
     }
-    let triangles = m.p.len() / 9;
-    Ok((
-        m.glb()?,
-        json!({"preset":preset,"triangles":triangles,"width":w,"height":h,"depth":d,"format":"GLB 2.0"}),
-    ))
+    scene.finish(preset)
 }
+#[path = "compose.rs"]
+mod compose;
 fn ui(a: &Value) -> Result<Value> {
     let preset = s(a, "preset", "hud");
     let title = clean_name(a, "Interface VibeForge");
@@ -469,6 +409,9 @@ fn ui(a: &Value) -> Result<Value> {
         n(a, "width", 1280., 320., 1920.)?,
         n(a, "height", 720., 240., 1080.)?,
     );
+    if a.get("elements").is_some() {
+        return compose::layout(a, w, h);
+    }
     let col = rgb(a, "color", [0.46, 0.90, 0.72])?;
     let hex = format!(
         "#{:02X}{:02X}{:02X}",
@@ -504,6 +447,9 @@ fn animation(a: &Value) -> Result<Value> {
     let rig = s(a, "rig", "R15");
     if rig != "R6" && rig != "R15" {
         return Err("Rig R6/R15 requis".into());
+    }
+    if a.get("tracks").is_some() {
+        return compose::animate(a, rig, duration);
     }
     let preset = s(a, "preset", "wave");
     if !["wave", "walk", "idle"].contains(&preset) {
@@ -571,6 +517,9 @@ fn vfx(a: &Value) -> Result<Value> {
     )
 }
 fn wav(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
+    if a.get(if music { "notes" } else { "layers" }).is_some() {
+        return compose::audio(a, music);
+    }
     let preset = s(a, "preset", if music { "ambient" } else { "impact" });
     if music && !["ambient", "arcade", "tension"].contains(&preset)
         || !music && !["impact", "click", "laser", "wind"].contains(&preset)
@@ -625,6 +574,9 @@ fn wav(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
         let v = (y * volume * fade).clamp(-1., 1.);
         pcm.extend(((v * 32767.) as i16).to_le_bytes());
     }
+    pack_wave(pcm, dur, sr, bpm, preset)
+}
+fn pack_wave(pcm: Vec<u8>, dur: f32, sr: u32, bpm: f32, preset: &str) -> Result<(Vec<u8>, Value)> {
     let mut out = b"RIFF".to_vec();
     out.extend(((36 + pcm.len()) as u32).to_le_bytes());
     out.extend(b"WAVEfmt ");
@@ -646,6 +598,9 @@ fn wav(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
 pub fn generate(path: &str, kind: &str, a: Value) -> Result<Asset> {
     if !a.is_object() {
         return Err("Arguments JSON objet requis".into());
+    }
+    if serde_json::to_vec(&a).map_err(err)?.len() > 512000 {
+        return Err("Requête trop grande".into());
     }
     let root = asset_dir(path)?;
     let name = clean_name(
@@ -670,6 +625,7 @@ pub fn generate(path: &str, kind: &str, a: Value) -> Result<Asset> {
             let v = match kind {
                 "2d" => ui(&a)?,
                 "animation" => animation(&a)?,
+                "vfx" if a.get("emitters").is_some() => compose::effects(&a)?,
                 _ => vfx(&a)?,
             };
             ("json", serde_json::to_vec_pretty(&v).map_err(err)?, v)
@@ -736,5 +692,77 @@ mod tests {
         assert_eq!(&asset_bytes(&p, &a.id).unwrap()[..4], b"glTF");
         assert!(asset_bytes(&p, "../../hi").is_err());
         fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod advanced {
+    use super::*;
+    #[test]
+    fn authored_outputs() {
+        let examples: Value =
+            serde_json::from_str(include_str!("../../tests/recipes.json")).unwrap();
+        let dir = std::env::temp_dir().join(Uuid::new_v4().simple().to_string());
+        fs::create_dir(&dir).unwrap();
+        let root = dir.to_str().unwrap();
+        for (kind, args) in examples.as_object().unwrap() {
+            let a = generate(root, kind, args.clone()).unwrap();
+            let b = asset_bytes(root, &a.id).unwrap();
+            match kind.as_str() {
+                "3d" => {
+                    assert_eq!(a.payload["preset"], "assembly");
+                    assert_eq!(a.payload["materials"], 4);
+                    assert!(a.payload["triangles"].as_u64().unwrap() > 500)
+                }
+                "world" => {
+                    assert_eq!(a.payload["triangles"], 28802);
+                    assert_eq!(mesh(args, true).unwrap().0, b);
+                    let mut next = args.clone();
+                    next["seed"] = json!(52);
+                    assert_ne!(mesh(&next, true).unwrap().0, b)
+                }
+                "2d" => assert_eq!(a.payload["elements"][1]["text"], "HÉLIPORT  04"),
+                "animation" => {
+                    let t = a.payload["frames"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|f| f["time"] == 1.0)
+                        .unwrap();
+                    assert_eq!(t["poses"][5]["name"], "LeftLowerArm");
+                    assert_eq!(t["poses"][5]["rotation"][0], -80.0);
+                }
+                "vfx" => assert_eq!(a.payload["emitters"].as_array().unwrap().len(), 2),
+                "music" | "sfx" => {
+                    assert!(b[44..].iter().any(|x| *x != 0));
+                    assert_eq!(a.payload["voices"], if kind == "music" { 3 } else { 2 })
+                }
+                _ => panic!(),
+            }
+        }
+        assert_eq!(assets(root).unwrap().len(), 7);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn reject_invalid_inputs() {
+        assert!(mesh(
+            &json!({"parts":[{"shape":"sphere","segments":64,"count":64}]}),
+            false
+        )
+        .is_err());
+        assert!(ui(&json!({"elements":[{"type":"frame","x":0.95,"w":0.25}]})).is_err());
+        assert!(
+            animation(&json!({"tracks":[{"joint":"Head","keys":[{"time":1},{"time":0}]}]}))
+                .is_err()
+        );
+        assert!(
+            compose::effects(&json!({"emitters":[{"rate":100},{"rate":100},{"rate":100}]}))
+                .is_err()
+        );
+        assert!(wav(
+            &json!({"duration":1,"notes":[{"start":2,"length":10}]}),
+            true
+        )
+        .is_err());
     }
 }

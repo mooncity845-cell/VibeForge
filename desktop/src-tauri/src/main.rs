@@ -3,7 +3,7 @@ mod engine;
 mod mcp;
 mod sync;
 mod terminal;
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+
 use engine::Result as VfResult;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -27,15 +27,51 @@ fn assets(project: String) -> VfResult<Vec<engine::Asset>> {
     engine::assets(&project)
 }
 #[tauri::command]
-async fn generate(project: String, kind: String, options: Value) -> VfResult<engine::Asset> {
-    tauri::async_runtime::spawn_blocking(move || engine::generate(&project, &kind, options))
-        .await
-        .map_err(|e| e.to_string())?
+async fn studio_open() -> Option<bool> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{
+            Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+            System::Diagnostics::ToolHelp::*,
+        };
+        // Only return a boolean. No process names or paths leave this function.
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snap == INVALID_HANDLE_VALUE {
+                return None;
+            }
+            let mut entry = PROCESSENTRY32W::default();
+            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut next = Process32FirstW(snap, &mut entry);
+            let mut found = false;
+            while next != 0 {
+                let len = entry
+                    .szExeFile
+                    .iter()
+                    .position(|v| *v == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+                if name.eq_ignore_ascii_case("RobloxStudioBeta.exe")
+                    || name.eq_ignore_ascii_case("RobloxStudio.exe")
+                {
+                    found = true;
+                    break;
+                }
+                next = Process32NextW(snap, &mut entry);
+            }
+            CloseHandle(snap);
+            Some(found)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
 }
 #[tauri::command]
-async fn read_asset(project: String, id: String) -> VfResult<String> {
+async fn read_asset(project: String, id: String) -> VfResult<tauri::ipc::Response> {
     tauri::async_runtime::spawn_blocking(move || {
-        engine::asset_bytes(&project, &id).map(|b| STANDARD.encode(b))
+        engine::asset_bytes(&project, &id).map(tauri::ipc::Response::new)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -123,7 +159,7 @@ fn main() {
             plugin,
             server,
             status,
-            generate,
+            studio_open,
             assets,
             read_asset,
             folder,

@@ -1,0 +1,139 @@
+{
+  "3d": {
+    "name": "Luminaire",
+    "parts": [
+      {
+        "shape": "cylinder",
+        "size": [0.14, 4, 0.14],
+        "position": [0, 2, 0],
+        "material": "aluminium"
+      },
+      {
+        "shape": "lathe",
+        "position": [0, 4, 0],
+        "size": [2, 1, 2],
+        "profile": [
+          { "y": -0.5, "radius": 0.5 },
+          { "y": 0.2, "radius": 0.2 },
+          { "y": 0.5, "radius": 0 }
+        ],
+        "material": "wood"
+      },
+      {
+        "shape": "sphere",
+        "size": [0.7, 0.7, 0.7],
+        "material": "light",
+        "position": [0, 3.55, 0]
+      },
+      {
+        "shape": "box",
+        "size": [1, 0.06, 0.2],
+        "count": 4,
+        "step": [0, 0, 0.22],
+        "position": [0, 0, -0.33]
+      }
+    ]
+  },
+  "world": {
+    "resolution": 120,
+    "seed": 89,
+    "water": 0.24,
+    "island": true,
+    "roughness": 0.45,
+    "erosion": 8,
+    "name": "Archipel"
+  },
+  "2d": {
+    "elements": [
+      {
+        "name": "fond",
+        "type": "frame",
+        "x": 0.31,
+        "y": 0.41,
+        "w": 0.38,
+        "h": 0.15,
+        "color": "#193128",
+        "radius": 12
+      },
+      {
+        "name": "titre",
+        "type": "label",
+        "text": "HÉLIPORT  04",
+        "x": 0.31,
+        "y": 0.41,
+        "w": 0.38,
+        "h": 0.1,
+        "fontSize": 24
+      },
+      {
+        "name": "objectif",
+        "type": "bar",
+        "x": 0.34,
+        "y": 0.51,
+        "w": 0.32,
+        "h": 0.015,
+        "value": 0.65,
+        "color": "#80D6AA"
+      }
+    ]
+  },
+  "animation": {
+    "tracks": [
+      {
+        "joint": "LeftLowerArm",
+        "keys": [
+          { "time": 0 },
+          { "time": 1, "rotation": [-80, 0, 0] },
+          { "time": 2 }
+        ]
+      },
+      {
+        "joint": "UpperTorso",
+        "keys": [{ "time": 0 }, { "time": 1, "rotation": [0, -30, 0] }]
+      }
+    ]
+  },
+  "vfx": {
+    "emitters": [
+      {
+        "preset": "magic",
+        "size": 0.23,
+        "endColor": [1, 0.1, 0.05],
+        "spread": 65
+      },
+      {
+        "preset": "sparks",
+        "color": [1, 0.3, 0.08],
+        "endColor": [1, 0.9, 0.4],
+        "size": 0.16,
+        "speed": 7,
+        "spread": 20,
+        "acceleration": [0, -10, 0]
+      }
+    ]
+  },
+  "music": {
+    "bpm": 96,
+    "notes": [
+      { "midi": 55, "wave": "triangle", "start": 0, "length": 2 },
+      { "midi": 62, "wave": "bell", "start": 0, "length": 2 },
+      { "midi": 67, "wave": "bell", "start": 1, "length": 2 }
+    ],
+    "duration": 2,
+    "delay": 0.23,
+    "feedback": 0.5
+  },
+  "sfx": {
+    "layers": [
+      { "wave": "noise", "length": 0.6, "decay": 9 },
+      {
+        "wave": "sine",
+        "length": 0.75,
+        "frequency": 500,
+        "endFrequency": 55,
+        "decay": 6
+      }
+    ],
+    "duration": 1
+  }
+}

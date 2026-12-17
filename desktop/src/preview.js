@@ -80,63 +80,85 @@ function sound(host, bytes) {
 }
 function particles(host, p) {
   const canvas = node(host, "canvas"),
-    ctx = canvas.getContext("2d"),
-    cloud = [];
+    ctx = canvas.getContext("2d");
   const ro = new ResizeObserver(() => {
     canvas.width = host.clientWidth;
     canvas.height = host.clientHeight;
   });
   ro.observe(host);
   let raf,
-    last = performance.now(),
-    carry = 0;
-  const smoke = p.preset === "smoke",
-    magic = p.preset === "magic",
-    color = "rgb(" + p.color.map((c) => Math.round(c * 255)).join(",") + ")";
+    last = performance.now();
+  const layers = (p.emitters || [p])
+    .slice(0, 6)
+    .map((layer) => ({ p: layer, carry: 0, cloud: [] }));
+  const extent = Math.max(3, ...layers.map(({ p }) => p.speed * p.lifetime));
   function draw(now) {
-    const dt = Math.max(0, Math.min(0.08, (now - last) / 1000));
+    const dt = Math.max(0, Math.min(0.075, (now - last) / 1000));
     last = now;
-    carry = Math.min(100, carry + dt * p.rate);
-    while (carry >= 1 && cloud.length < 550) {
-      const angle =
-          (Math.random() - 0.5) * (smoke ? 0.55 : magic ? Math.PI * 2 : 1.75),
-        v = p.speed * (0.6 + 0.5 * Math.random());
-      cloud.push({
-        age: 0,
-        x: 0,
-        y: 0,
-        dx: v * Math.sin(angle),
-        dy: v * Math.cos(angle),
-      });
-      carry--;
-    }
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.globalCompositeOperation = smoke ? "source-over" : "lighter";
-    ctx.fillStyle = color;
-    const scale =
-      (Math.min(canvas.width, canvas.height) * (magic ? 0.4 : 0.52)) /
-      Math.max(3, p.speed * p.lifetime);
-    for (let i = cloud.length - 1; i >= 0; i--) {
-      const s = cloud[i];
-      s.age += dt;
-      const f = s.age / p.lifetime;
-      if (f >= 1) {
-        cloud.splice(i, 1);
-        continue;
-      }
-      s.x += dt * s.dx;
-      s.y += dt * s.dy;
-      if (!magic && !smoke) s.dy -= (p.speed * dt) / p.lifetime;
-      ctx.globalAlpha = (1 - f) * (smoke ? 0.12 : 0.92);
-      ctx.beginPath();
-      ctx.arc(
-        canvas.width / 2 + s.x * scale,
-        canvas.height * (magic ? 0.5 : 0.74) - s.y * scale,
-        smoke ? 10 + f * 46 : 1.2 + 2 * (1 - f),
+    for (const layer of layers) {
+      const { p, cloud } = layer,
+        magic = p.preset === "magic",
+        smoke = p.preset === "smoke";
+      const spread =
+        ((p.spread ?? (magic ? 180 : smoke ? 17 : 45)) * Math.PI) / 180;
+      const acc = p.acceleration || [
         0,
-        Math.PI * 2,
-      );
-      ctx.fill();
+        magic || smoke ? 0 : -p.speed / p.lifetime,
+        0,
+      ];
+      layer.carry = Math.min(100, layer.carry + dt * p.rate);
+      while (layer.carry >= 1 && cloud.length < 510) {
+        const angle = (Math.random() * 2 - 1) * spread,
+          speed = p.speed * (0.75 + 0.25 * Math.random());
+        cloud.push({
+          age: 0,
+          x: 0,
+          y: 0,
+          dx: speed * Math.sin(angle),
+          dy: speed * Math.cos(angle),
+        });
+        layer.carry--;
+      }
+      const scale =
+        (Math.min(canvas.width, canvas.height) * (spread > 1.8 ? 0.38 : 0.51)) /
+        extent;
+      ctx.globalCompositeOperation =
+        (p.light ?? (smoke ? 0 : 1)) > 0.5 ? "lighter" : "source-over";
+      for (let i = cloud.length - 1; i >= 0; i--) {
+        const s = cloud[i];
+        s.age += dt;
+        const f = s.age / p.lifetime;
+        if (f >= 1) {
+          cloud.splice(i, 1);
+          continue;
+        }
+        const drag = Math.exp(-dt * (p.drag || 0));
+        s.dx = (s.dx + dt * acc[0]) * drag;
+        s.dy = (s.dy + dt * acc[1]) * drag;
+        s.x += dt * s.dx;
+        s.y += dt * s.dy;
+        const color = p.color.map((v, k) =>
+          Math.round(255 * (v * (1 - f) + (p.endColor || p.color)[k] * f)),
+        );
+        ctx.fillStyle = "rgb(" + color.join(",") + ")";
+        ctx.globalAlpha = (1 - f) * (smoke ? 0.15 : 0.85);
+        const radius =
+          p.size == null
+            ? smoke
+              ? 10 + f * 46
+              : 1.2 + 2 * (1 - f)
+            : Math.max(0.5, scale * 0.5 * (p.size * (1 - f) + p.endSize * f));
+        ctx.beginPath();
+        ctx.arc(
+          canvas.width / 2 + s.x * scale,
+          canvas.height * (spread > 1.8 ? 0.5 : 0.7) - s.y * scale,
+          radius,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+      }
     }
     raf = requestAnimationFrame(draw);
   }
@@ -146,12 +168,13 @@ function particles(host, p) {
     ro.disconnect();
   };
 }
-function mannequin(T) {
+function mannequin(T, rig) {
   const root = new T.Group(),
-    joints = new Map();
-  function part(parent, names, pos, size, y, color) {
+    joints = new Map(),
+    modern = rig === "R15";
+  function part(parent, name, offset, size, y, color) {
     const pivot = new T.Group();
-    pivot.position.set(...pos);
+    pivot.position.set(...offset);
     parent.add(pivot);
     const box = new T.Mesh(
       new T.BoxGeometry(...size),
@@ -159,52 +182,94 @@ function mannequin(T) {
     );
     box.position.y = y;
     pivot.add(box);
-    for (const n of names) joints.set(n, pivot);
+    if (name) joints.set(name, { pivot, offset });
     return pivot;
   }
-  const torso = part(
+  const hips = part(
     root,
-    ["Torso", "UpperTorso"],
+    modern ? "LowerTorso" : "Torso",
     [0, 2, 0],
-    [1.9, 1.94, 0.97],
-    1,
+    [1.9, modern ? 0.54 : 1.94, 0.97],
+    modern ? 0.27 : 1,
     0x68d4ae,
   );
+  const torso = modern
+    ? part(hips, "UpperTorso", [0, 0.56, 0], [1.92, 1.39, 1], 0.695, 0x68d4ae)
+    : hips;
+  const top = modern ? 1.435 : 2;
   const head = part(
     torso,
-    ["Head"],
-    [0, 2, 0],
+    "Head",
+    [0, top, 0],
     [1.16, 1.16, 1.16],
     0.62,
     0xede9df,
   );
   for (const d of [-1, 1]) {
     const key = d === 1 ? "Left" : "Right";
-    part(
+    const arm = part(
       torso,
-      [key + " Arm", key + "UpperArm"],
-      [1.46 * d, 1.68, 0],
-      [0.9, 1.94, 0.93],
-      -0.65,
+      key + (modern ? "UpperArm" : " Arm"),
+      [1.46 * d, top - 0.32, 0],
+      [0.9, modern ? 0.96 : 1.94, 0.93],
+      modern ? -0.16 : -0.65,
       0xd4e3e7,
     );
-    part(
-      root,
-      [key + " Leg", key + "UpperLeg"],
-      [0.49 * d, 2, 0],
-      [0.92, 1.96, 0.97],
-      -1,
+    const leg = part(
+      hips,
+      key + (modern ? "UpperLeg" : " Leg"),
+      [0.49 * d, 0, 0],
+      [0.92, modern ? 0.96 : 1.96, 0.97],
+      modern ? -0.48 : -1,
       0x475873,
     );
-    part(head, [], [d * 0.23, 0.66, -0.59], [0.09, 0.15, 0.035], 0, 0x172b32);
+    if (modern) {
+      const elbow = part(
+        arm,
+        key + "LowerArm",
+        [0, -0.66, 0],
+        [0.86, 0.68, 0.9],
+        -0.34,
+        0xbfd3d8,
+      );
+      part(
+        elbow,
+        key + "Hand",
+        [0, -0.71, 0],
+        [0.78, 0.31, 0.8],
+        -0.155,
+        0xede9df,
+      );
+      const knee = part(
+        leg,
+        key + "LowerLeg",
+        [0, -0.99, 0],
+        [0.91, 0.7, 0.95],
+        -0.35,
+        0x526581,
+      );
+      part(
+        knee,
+        key + "Foot",
+        [0, -0.73, -0.08],
+        [0.92, 0.28, 1.09],
+        -0.14,
+        0x293848,
+      );
+    }
+    part(head, null, [d * 0.23, 0.66, -0.59], [0.09, 0.15, 0.035], 0, 0x172b32);
   }
   return {
     root,
     pose(poses) {
-      for (const p of poses)
-        joints
-          .get(p.name)
-          ?.rotation.set(...p.rotation.map(T.MathUtils.degToRad));
+      for (const p of poses) {
+        const j = joints.get(p.name);
+        if (!j) continue;
+        j.pivot.rotation.set(...p.rotation.map(T.MathUtils.degToRad));
+        j.pivot.position.set(
+          ...j.offset.map((v, i) => v + (p.position?.[i] || 0)),
+        );
+      }
     },
   };
 }
@@ -214,7 +279,7 @@ async function scene(host, a, bytes) {
     import("three/addons/controls/OrbitControls.js"),
   ]);
   const anim = a.kind === "animation",
-    rig = anim ? mannequin(T) : null;
+    rig = anim ? mannequin(T, a.payload.rig) : null;
   let model = rig?.root;
   if (!anim) {
     const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
@@ -238,8 +303,37 @@ async function scene(host, a, bytes) {
     center = box.getCenter(new T.Vector3()),
     size = box.getSize(new T.Vector3()),
     span = Math.max(...size.toArray(), 1);
+  camera.far = Math.max(2000, span * 18);
+  camera.near = Math.max(0.005, span / 5000);
   const light = new T.DirectionalLight(0xfff8ec, 2.1);
   light.position.set(6, 10, -7);
+  if (!anim) {
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = T.PCFShadowMap;
+    light.position
+      .copy(center)
+      .addScaledVector(new T.Vector3(0.65, 1, -0.58), span);
+    light.target.position.copy(center);
+    world.add(light.target);
+    Object.assign(light.shadow.camera, {
+      left: -span,
+      right: span,
+      top: span,
+      bottom: -span,
+      near: 0.01,
+      far: 4 * span,
+    });
+    light.shadow.normalBias = span * 0.00065;
+    light.shadow.bias = -0.0002;
+    light.shadow.mapSize.set(1024, 1024);
+    light.castShadow = true;
+    model.traverse((o) => {
+      if (o.isMesh) {
+        o.castShadow = !o.material.transparent;
+        o.receiveShadow = true;
+      }
+    });
+  }
   const grid = new T.GridHelper(span * 5, 50, 0x577872, 0x30414d);
   grid.position.y = box.min.y - 0.015;
   world.add(model, light, new T.HemisphereLight(0xdce9ff, 0xa9bbc0, 1.6), grid);
@@ -247,7 +341,7 @@ async function scene(host, a, bytes) {
   camera.position
     .copy(center)
     .addScaledVector(
-      anim ? new T.Vector3(0, 0.15, -2.14) : new T.Vector3(1.47, 1.04, -1.63),
+      anim ? new T.Vector3(0, 0.15, -2.14) : new T.Vector3(1.15, 0.84, -1.45),
       span,
     );
   controls.update();
@@ -313,6 +407,7 @@ async function scene(host, a, bytes) {
       o.geometry?.dispose();
       for (const m of [o.material].flat()) m?.dispose();
     });
+    light.shadow.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
   };

@@ -22,7 +22,7 @@ fn call(root: &str, method: &str, args: Value) -> Result<Value> {
     if let Some(kind) = method.strip_prefix("forge_") {
         let a = engine::generate(root, kind, args)?;
         return Ok(
-            json!({"id":a.id,"name":a.name,"kind":a.kind,"path":format!(".vibeforge/assets/{}",a.file),"bytes":a.bytes}),
+            json!({"id":a.id,"name":a.name,"kind":a.kind,"path":format!(".vibeforge/assets/{}",a.file),"bytes":a.bytes,"triangles":a.payload.get("triangles"),"materials":a.payload.get("materials")}),
         );
     }
     if method == "list_assets" {
@@ -59,7 +59,7 @@ pub fn serve(root: &str) {
                     Some(v @ ("2024-11-05" | "2025-03-26" | "2025-06-18")) => v,
                     _ => "2025-11-25",
                 };
-                result["result"] = json!({"protocolVersion":v,"capabilities":{"tools":{}},"serverInfo":{"name":"vibeforge","version":"2.0.0-alpha.1"},"instructions":"forge_* creates local assets. Call studio_status before Studio actions. Use insert_asset for UI, animation and VFX. GLB/WAV require manual import. Report the actual result."});
+                result["result"] = json!({"protocolVersion":v,"capabilities":{"tools":{}},"serverInfo":{"name":"vibeforge","version":"2.0.0-alpha.2"},"instructions":"Use forge_* directly to create local assets from natural language. For original work prefer custom parts, elements, tracks, emitters, layers or notes over presets. Use metres for GLB geometry. Look at list_assets before reusing outputs. Call studio_status before Studio actions. Use insert_asset for UI, animation and VFX. GLB/WAV require manual import. Report the actual result."});
             }
             "ping" => result["result"] = json!({}),
             "tools/list" => result["result"] = json!({"tools":tools}),

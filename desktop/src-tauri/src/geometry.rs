@@ -1,0 +1,504 @@
+//! Mesh assembly in Y-up coordinates. One draw group per surface finish.
+use super::*;
+const SURFACES: [(&str, f32, f32, f32); 8] = [
+    ("concrete", 0., 0.85, 1.),
+    ("aluminium", 0.76, 0.31, 1.),
+    ("glass", 0.08, 0.12, 0.43),
+    ("wood", 0., 0.62, 1.),
+    ("light", 0., 0.36, 1.),
+    ("stone", 0., 0.93, 1.),
+    ("water", 0.12, 0.15, 0.84),
+    ("paint", 0.03, 0.47, 1.),
+];
+pub(super) struct Scene(pub(super) Vec<Mesh>);
+impl Scene {
+    pub(super) fn new() -> Self {
+        Self(SURFACES.iter().map(|_| Mesh::default()).collect())
+    }
+    fn block(&mut self, mat: usize, p: V, sz: V, c: V) {
+        self.0[mat].cube(p, sz, c)
+    }
+    pub(super) fn finish(self, name: &str) -> Result<(Vec<u8>, Value)> {
+        let mut buffers = Vec::<u8>::new();
+        let mut views = vec![];
+        let mut access = vec![];
+        let mut primitives = vec![];
+        let mut mats = vec![];
+        let mut triangles = 0;
+        for (i, m) in self.0.iter().enumerate() {
+            if m.p.is_empty() {
+                continue;
+            }
+            let (kind, metal, rough, alpha) = SURFACES[i];
+            let mut material = json!({"name":kind,"doubleSided":true,"pbrMetallicRoughness":{"metallicFactor":metal,"roughnessFactor":rough,"baseColorFactor":[1,1,1,alpha]}});
+            if alpha < 1. {
+                material["alphaMode"] = json!("BLEND")
+            }
+            if kind == "light" {
+                material["emissiveFactor"] = json!([1., 0.72, 0.38])
+            }
+            let idx = mats.len();
+            mats.push(material);
+            let mut lo = [f32::INFINITY; 3];
+            let mut hi = [f32::NEG_INFINITY; 3];
+            let mut uv = Vec::new();
+            for (p, n) in m.p.chunks_exact(3).zip(m.normal.chunks_exact(3)) {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+                let (u, v) = if n[1].abs() > 0.65 {
+                    (p[0], p[2])
+                } else if n[0].abs() > n[2].abs() {
+                    (p[2], -p[1])
+                } else {
+                    (p[0], -p[1])
+                };
+                uv.extend([u / 3., v / 3.]);
+            }
+            let base = access.len();
+            let count = m.p.len() / 3;
+            triangles += count / 3;
+            for (k, values) in [&m.p, &m.normal, &m.color, &uv].iter().enumerate() {
+                let offset = buffers.len();
+                for x in values.iter() {
+                    buffers.extend(x.to_le_bytes());
+                }
+                let mut acc = json!({"bufferView":views.len(),"componentType":5126,"count":count,"type":if k==3{"VEC2"}else{"VEC3"}});
+                if k == 0 {
+                    acc["min"] = json!(lo);
+                    acc["max"] = json!(hi)
+                }
+                views.push(json!({"buffer":0,"target":34962,"byteOffset":offset,"byteLength":buffers.len()-offset}));
+                access.push(acc)
+            }
+            primitives.push(json!({"attributes":{"POSITION":base,"NORMAL":base+1,"COLOR_0":base+2,"TEXCOORD_0":base+3},"material":idx}));
+        }
+        if triangles == 0 || triangles > 60000 {
+            return Err("Budget de géométrie hors limites".into());
+        }
+        let doc = json!({"asset":{"version":"2.0","generator":"VibeForge"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":name,"mesh":0}],"meshes":[{"primitives":primitives}],"materials":mats,"buffers":[{"byteLength":buffers.len()}],"bufferViews":views,"accessors":access});
+        Ok((
+            encode_glb(doc, buffers)?,
+            json!({"triangles":triangles,"materials":mats.len(),"format":"GLB 2.0","preset":name}),
+        ))
+    }
+}
+fn turn(mut v: V, rotation: V) -> V {
+    for (i, a) in rotation.iter().enumerate() {
+        let (s, c) = a.to_radians().sin_cos();
+        let y = (i + 1) % 3;
+        let z = (i + 2) % 3;
+        (v[y], v[z]) = (v[y] * c - v[z] * s, v[y] * s + v[z] * c);
+    }
+    v
+}
+pub(super) fn compose(a: &Value) -> Result<(Vec<u8>, Value)> {
+    let parts = list(a, "parts", 256)?;
+    let mut scene = Scene::new();
+    let mut budget = 0;
+    for p in parts {
+        let mat = SURFACES
+            .iter()
+            .position(|m| m.0 == s(p, "material", "paint"))
+            .ok_or("Matériau inconnu")?;
+        let c = rgb(p, "color", [0.5, 0.55, 0.57])?;
+        let pos = vector(p, "position", [0.; 3], -5000., 5000.)?;
+        let rot = vector(p, "rotation", [0.; 3], -360., 360.)?;
+        let size = vector(p, "size", [1.; 3], 0.005, 1000.)?;
+        let step = vector(p, "step", [0.; 3], -500., 500.)?;
+        let count = whole(p, "count", 1, 1, 64)?;
+        let mut m = Mesh::default();
+        let shape = s(p, "shape", "box");
+        match shape {
+            "box" => m.cube([0.; 3], size, c),
+            "cylinder" | "sphere" | "cone" | "lathe" => {
+                let seg = whole(p, "segments", 24, 6, 64)?;
+                let rings = match shape {
+                    "cylinder" => vec![(-0.5, 0.), (-0.5, 0.5), (0.5, 0.5), (0.5, 0.)],
+                    "cone" => vec![(-0.5, 0.), (-0.5, 0.5), (0.5, 0.)],
+                    "sphere" => (0..=16)
+                        .map(|k| {
+                            let a = k as f32 * std::f32::consts::PI / 16.;
+                            (-a.cos() * 0.5, if k == 16 { 0. } else { a.sin() * 0.5 })
+                        })
+                        .collect(),
+                    _ => {
+                        let mut r = vec![];
+                        for ring in list(p, "profile", 32)? {
+                            let y = n(ring, "y", 0., -0.5, 0.5)?;
+                            let radius = n(ring, "radius", 0., 0., 0.5)?;
+                            if r.last()
+                                .is_some_and(|&(prev, rr)| y < prev || (prev == y && radius == rr))
+                            {
+                                return Err("Profil de révolution non ordonné".into());
+                            }
+                            r.push((y, radius))
+                        }
+                        if r.len() < 2 {
+                            return Err("Profil trop court".into());
+                        }
+                        r
+                    }
+                };
+                m.lathe(&rings, seg, c);
+                for pt in m.p.chunks_exact_mut(3) {
+                    for j in 0..3 {
+                        pt[j] *= size[j]
+                    }
+                }
+            }
+            "mesh" => {
+                for tri in list(p, "triangles", 512)? {
+                    let Some(t) = tri.as_array().filter(|t| t.len() == 3) else {
+                        return Err("Triangle invalide".into());
+                    };
+                    let mut xyz = [[0.; 3]; 3];
+                    for j in 0..3 {
+                        xyz[j] = triple(&t[j], -1., 1.)?;
+                        for k in 0..3 {
+                            xyz[j][k] *= size[k]
+                        }
+                    }
+                    m.tri(xyz[0], xyz[1], xyz[2], c);
+                }
+            }
+            _ => return Err("Forme inconnue".into()),
+        }
+        budget += count * m.p.len() / 9;
+        if budget > 60000 {
+            return Err("Plus de 60 000 triangles, réduire les répétitions ou segments".into());
+        }
+        for i in 0..count {
+            for t in m.p.chunks_exact(9) {
+                let v = |k: usize| {
+                    let mut v = turn([t[k], t[k + 1], t[k + 2]], rot);
+                    for j in 0..3 {
+                        v[j] += pos[j] + step[j] * i as f32
+                    }
+                    v
+                };
+                scene.0[mat].tri(v(0), v(3), v(6), c)
+            }
+        }
+    }
+    scene.finish("assembly")
+}
+pub(super) fn building(a: &Value) -> Result<(Vec<u8>, Value)> {
+    let w = n(a, "width", 24., 4., 100.)?;
+    let d = n(a, "depth", 16., 3., 100.)?;
+    let floors = whole(a, "floors", 3, 1, 12)?;
+    let h = n(a, "height", 4. * floors as f32, 2., 100.)?;
+    let fh = h / floors as f32;
+    if fh < 1.6 {
+        return Err("Augmenter la hauteur du bâtiment".into());
+    }
+    let mut scene = Scene::new();
+    let wall = rgb(a, "color", [0.76, 0.73, 0.65])?;
+    let frame = [0.075, 0.10, 0.125];
+    let stone = [0.285, 0.31, 0.32];
+    let wood = [0.41, 0.18, 0.07];
+    let light = [1., 0.76, 0.40];
+    let z = -d * 0.5;
+    let half = w * 0.5;
+    let mut b = |mat, p, sz, c| scene.block(mat, p, sz, c);
+    b(5, [0., -0.16, -1.], [w + 3., 0.3, d + 5.], stone);
+    b(0, [0., h * 0.5, -z - 0.12], [w, h, 0.24], wall);
+    let bays = ((w / 3.6).round() as i32).clamp(1, 9) * 2 + 1;
+    let bay = w / bays as f32;
+    for floor in 0..floors {
+        let y = floor as f32 * fh;
+        b(0, [0., y + 0.07, 0.], [w, 0.14, d], wall);
+        b(1, [0., y + fh - 0.36, z], [w + 0.24, 0.12, 0.55], frame);
+        b(0, [0., y + fh - 0.13, 0.], [w + 0.36, 0.26, d + 0.55], wall);
+        b(3, [0., y + fh - 0.46, z + 1.4], [w - 0.32, 0.06, 2.4], wood);
+        for side in [-1., 1.] {
+            let x = side * (half - 0.13);
+            b(0, [x, y + fh * 0.5, 0.1], [0.26, fh, d - 0.2], wall);
+            let n = ((d / 2.5).floor() as i32).min(18);
+            for j in 0..n {
+                let zz = z + (j as f32 + 0.5) * d / n as f32;
+                b(
+                    1,
+                    [side * (half + 0.01), y + fh * 0.47, zz],
+                    [0.08, fh * 0.62, d / n as f32 * 0.78],
+                    frame,
+                );
+                b(
+                    7,
+                    [side * (half + 0.06), y + fh * 0.47, zz],
+                    [0.022, fh * 0.56, d / n as f32 * 0.70],
+                    [0.11, 0.22, 0.28],
+                );
+                b(
+                    1,
+                    [side * (half + 0.09), y + fh * 0.47, zz],
+                    [0.09, fh * 0.56, 0.045],
+                    frame,
+                );
+                b(
+                    0,
+                    [side * (half + 0.11), y + fh * 0.15, zz],
+                    [0.26, 0.08, d / n as f32 * 0.82],
+                    wall,
+                );
+            }
+        }
+        for i in 0..=bays {
+            let x = -half + bay * i as f32;
+            b(1, [x, y + fh * 0.5, z], [0.09, fh, 0.19], frame);
+            if i == bays {
+                continue;
+            }
+            let x = x + bay * 0.5;
+            if i % 2 == 0 {
+                b(
+                    1,
+                    [x, y + fh * 0.52, -z + 0.03],
+                    [bay * 0.82, fh * 0.55, 0.12],
+                    frame,
+                );
+                b(
+                    7,
+                    [x, y + fh * 0.52, -z + 0.10],
+                    [bay * 0.74, fh * 0.49, 0.03],
+                    [0.12, 0.205, 0.26],
+                );
+                b(
+                    0,
+                    [x, y + fh * 0.235, -z + 0.13],
+                    [bay * 0.87, 0.09, 0.31],
+                    wall,
+                );
+            } else if floor == 0 && i == 1 {
+                b(
+                    1,
+                    [x, fh * 0.41, -z + 0.07],
+                    [bay * 0.74, fh * 0.75, 0.15],
+                    frame,
+                );
+                b(
+                    1,
+                    [x + bay * 0.24, fh * 0.42, -z + 0.18],
+                    [0.035, 0.32, 0.09],
+                    stone,
+                );
+            }
+            if floor == 0 && i == bays / 2 {
+                for dir in [-1., 1.] {
+                    b(
+                        3,
+                        [x + dir * bay * 0.47, y + fh * 0.45, z + 0.55],
+                        [0.10, fh * 0.9, 1.3],
+                        wood,
+                    );
+                    b(
+                        1,
+                        [x + dir * bay * 0.4, y + fh * 0.42, z + 0.66],
+                        [0.06, fh * 0.81, 0.08],
+                        frame,
+                    );
+                    b(
+                        1,
+                        [x + dir * bay * 0.37, y + fh * 0.4, z + 0.53],
+                        [0.035, fh * 0.26, 0.045],
+                        [0.55, 0.59, 0.63],
+                    );
+                }
+                b(
+                    4,
+                    [x, y + fh * 0.82, z + 0.4],
+                    [bay * 0.8, 0.045, 0.055],
+                    light,
+                );
+                continue;
+            }
+            let span = fh - 0.53;
+            b(
+                2,
+                [x, y + 0.14 + span * 0.5, z + 0.085],
+                [bay - 0.09, span, 0.052],
+                [0.25, 0.51, 0.63],
+            );
+            b(1, [x, y + fh * 0.72, z - 0.03], [bay, 0.055, 0.18], frame);
+            b(0, [x, y + 0.24, z], [bay - 0.10, 0.2, 0.3], wall);
+            b(
+                4,
+                [x, y + fh - 0.51, z + 1.4],
+                [bay * 0.65, 0.05, 0.16],
+                light,
+            );
+            if (i + floor as i32) % 3 == 0 {
+                for j in 0..5 {
+                    b(
+                        3,
+                        [x, y + fh * 0.67 - j as f32 * 0.105, z + 0.34],
+                        [bay - 0.15, 0.035, 0.16],
+                        wood,
+                    )
+                }
+            }
+            if floor > 0 && (i == 0 || i == bays - 1) {
+                for j in 0..5 {
+                    b(
+                        3,
+                        [x + bay * (j as f32 - 2.) * 0.18, y + fh * 0.49, z - 0.21],
+                        [0.07, fh * 0.94, 0.34],
+                        wood,
+                    )
+                }
+            }
+        }
+    }
+    b(1, [0., h + 0.075, 0.], [w + 0.6, 0.15, d + 0.7], frame);
+    for side in [-1., 1.] {
+        b(0, [0., h + 0.28, side * d * 0.5], [w, 0.35, 0.17], wall);
+        b(0, [side * half, h + 0.28, 0.], [0.17, 0.35, d], wall);
+        let x = side * w * 0.26;
+        let y = fh * 0.8;
+        b(1, [x, y * 0.5, z - 1.6], [0.14, y, 0.14], frame);
+        b(5, [x, 0.17, z - 1.6], [0.32, 0.34, 0.32], stone);
+        for i in 0..6 {
+            b(
+                1,
+                [x, h + 0.35 + i as f32 * 0.085, d * 0.18],
+                [w * 0.16, 0.04, d * 0.19],
+                frame,
+            );
+        }
+    }
+    b(1, [0., fh * 0.81, z - 1.05], [w * 0.6, 0.2, 2.5], frame);
+    for k in 0..14 {
+        b(
+            3,
+            [0., fh * 0.81 - 0.12, z - 0.17 - k as f32 * 0.15],
+            [w * 0.585, 0.04, 0.12],
+            wood,
+        )
+    }
+    b(
+        4,
+        [0., fh * 0.81 - 0.16, z - 2.16],
+        [w * 0.55, 0.034, 0.05],
+        light,
+    );
+    let (bytes, mut meta) = scene.finish("building")?;
+    meta["floors"] = json!(floors);
+    Ok((bytes, meta))
+}
+fn noise(x: f32, y: f32, seed: u32) -> f32 {
+    let hash = |x: u32, y: u32| {
+        let v = seed ^ x.wrapping_mul(0x9E3779B1) ^ y.wrapping_mul(0x85EBCA77);
+        let v = (v ^ (v >> 16)).wrapping_mul(0x7feb352d);
+        let v = (v ^ (v >> 15)).wrapping_mul(0x846ca68b);
+        (v ^ (v >> 16)) as f32 / u32::MAX as f32
+    };
+    let smooth = |v: f32| v * v * (3. - 2. * v);
+    let (u, v) = (smooth(x.fract()), smooth(y.fract()));
+    let (i, j) = (x as u32, y as u32);
+    let row = |k| (1. - u) * hash(i, k) + u * hash(i + 1, k);
+    (1. - v) * row(j) + v * row(j + 1)
+}
+pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
+    let (w, h, d) = (
+        n(a, "width", 90., 1., 2000.)?,
+        n(a, "height", 24., 1., 500.)?,
+        n(a, "depth", 90., 1., 2000.)?,
+    );
+    let r = whole(a, "resolution", 80, 8, 144)?;
+    let seed = whole(a, "seed", 7, 0, 100000)? as u32;
+    let freq = n(a, "frequency", 3., 0.5, 20.)?;
+    let rough = n(a, "roughness", 0.52, 0.1, 0.9)?;
+    let water = n(a, "water", 0.23, 0., 0.9)?;
+    let erosion = whole(a, "erosion", 4, 0, 32)?;
+    let island = a["island"].as_bool().unwrap_or(true);
+    let stride = r + 1;
+    let mut heights = vec![0.; stride * stride];
+    for (i, y) in heights.iter_mut().enumerate() {
+        let x = (i % stride) as f32 / r as f32;
+        let z = (i / stride) as f32 / r as f32;
+        let (mut value, mut amplitude, mut total, mut scale) = (0., 1., 0., freq);
+        for octave in 0..6 {
+            let m = noise(x * scale, z * scale, seed + octave * 713);
+            value += amplitude * (1. - (2. * m - 1.).abs());
+            total += amplitude;
+            amplitude *= rough;
+            scale *= 2.07;
+        }
+        let dist = ((x - 0.5).powi(2) + (z - 0.5).powi(2)).sqrt();
+        *y = (value / total * 1.14
+            - if island {
+                (dist * 1.94).powf(3.) * 0.86
+            } else {
+                0.
+            })
+        .clamp(0., 1.);
+    }
+    // Thermal erosion transfers material downhill without creating mass.
+    for _ in 0..erosion {
+        let mut delta = vec![0.; heights.len()];
+        for z in 1..r {
+            for x in 1..r {
+                let k = z * stride + x;
+                let mut low = k;
+                for q in [k - 1, k + 1, k - stride, k + stride] {
+                    if heights[q] < heights[low] {
+                        low = q
+                    }
+                }
+                let slide = ((heights[k] - heights[low]) - 0.95 / r as f32).max(0.) * 0.17;
+                delta[k] -= slide;
+                delta[low] += slide;
+            }
+        }
+        for (v, d) in heights.iter_mut().zip(delta) {
+            *v += d
+        }
+    }
+    let pt = |i: usize| {
+        [
+            w * ((i % stride) as f32 / r as f32 - 0.5),
+            h * heights[i],
+            d * ((i / stride) as f32 / r as f32 - 0.5),
+        ]
+    };
+    let mut scene = Scene::new();
+    for z in 0..r {
+        for x in 0..r {
+            let k = z * stride + x;
+            let a = pt(k);
+            let b = pt(k + stride);
+            let c = pt(k + stride + 1);
+            let end = pt(k + 1);
+            let rise = heights[k];
+            let slope = normal(a, b, c)[1];
+            let shade = 0.74 + 0.25 * noise(x as f32 * 0.35, z as f32 * 0.35, seed + 17);
+            let color = if rise <= water + 0.045 {
+                [0.74, 0.61, 0.38]
+            } else if slope < 0.79 {
+                [0.24, 0.22, 0.20]
+            } else if rise > 0.79 {
+                [0.91, 0.945, 0.96]
+            } else {
+                [0.095 + 0.18 * rise, 0.25 + 0.17 * rise, 0.082]
+            };
+            scene.0[5].quad(a, b, c, end, color.map(|v| v * shade));
+        }
+    }
+    if water > 0. {
+        let y = h * water;
+        let x = w * 0.5;
+        let z = d * 0.5;
+        scene.0[6].quad(
+            [-x, y, -z],
+            [-x, y, z],
+            [x, y, z],
+            [x, y, -z],
+            [0.022, 0.32, 0.39],
+        )
+    }
+    let (b, mut meta) = scene.finish("terrain")?;
+    meta["seed"] = json!(seed);
+    meta["resolution"] = json!(r);
+    Ok((b, meta))
+}

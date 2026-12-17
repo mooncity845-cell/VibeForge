@@ -1,6 +1,6 @@
 # VibeForge 2 pour Windows
 
-La branche `v2` contient la refonte native dans [desktop](desktop). Les terminaux interactifs, la bibliothèque et les ateliers fonctionnent dans la même fenêtre. Le plugin Studio est intégré et la connexion est facultative.
+La branche `v2` contient la refonte native dans [desktop](desktop). Les agents utilisent sept moteurs de création via MCP. La fenêtre regroupe les terminaux et la bibliothèque de résultats. Le plugin Studio est intégré et la connexion est facultative.
 
 **[Installation et guide de la version 2](desktop/README.md)** · [Compilations Windows x64](https://github.com/mooncity845-cell/VibeForge/actions/workflows/v2.yml?query=branch%3Av2)
 

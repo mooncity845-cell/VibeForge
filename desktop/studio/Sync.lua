@@ -150,8 +150,7 @@ local function anchor(a)
     p.Transparency=1
     return p
 end
-handlers.create_vfx=function(a)
-    local p=anchor(a)
+local function emit(p,a)
     local emitter=Instance.new("ParticleEmitter")
     emitter.Rate=math.clamp(tonumber(a.rate) or 20,0,100)
     emitter.Color=ColorSequence.new(color(a.color or {0.52,0.94,0.75}))
@@ -177,7 +176,25 @@ handlers.create_vfx=function(a)
     else error("Preset inconnu") end
     if a.speed then emitter.Speed=NumberRange.new(math.clamp(a.speed,0.2,15)) end
     if a.lifetime then emitter.Lifetime=NumberRange.new(math.clamp(a.lifetime,0.2,5)) end
+    if a.endColor then
+        emitter.Color=ColorSequence.new(color(a.color),color(a.endColor))
+        emitter.Size=NumberSequence.new(a.size,a.endSize)
+        emitter.SpreadAngle=Vector2.new(a.spread,a.spread)
+        emitter.LightEmission=a.light
+        emitter.Drag=a.drag
+        emitter.Acceleration=vec(a.acceleration)
+        emitter.Transparency=NumberSequence.new(a.preset=="smoke" and 0.6 or 0,1)
+    end
     emitter.Parent=p
+end
+handlers.create_vfx=function(a)
+    local p=anchor(a)
+    if a.emitters then
+        assert(#a.emitters>=1 and #a.emitters<=6,"Nombre de couches invalide")
+        for _,layer in ipairs(a.emitters) do emit(p,layer) end
+    else
+        emit(p,a)
+    end
     p.Parent=getRoot()
     return {name=p.Name,preset=a.preset}
 end

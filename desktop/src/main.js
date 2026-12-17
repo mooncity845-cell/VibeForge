@@ -1,3 +1,4 @@
+import { landscape } from "./horizon.js";
 import logoURL from "../src-tauri/icons/icon.png";
 import "./style.css";
 import "@xterm/xterm/css/xterm.css";
@@ -13,9 +14,7 @@ import {
   Search,
   Settings2,
   Terminal as Prompt,
-  Boxes,
   Gamepad2,
-  Map,
   Library,
   Box,
   Mountain,
@@ -37,23 +36,14 @@ import {
   Layers,
   ArrowUpRight,
 } from "lucide";
-import {
-  providers,
-  modes,
-  fields,
-  rgb,
-  escapeText as esc,
-  basename,
-} from "./catalog.js";
+import { providers, modes, escapeText as esc, basename } from "./catalog.js";
 const icons = {
   FolderOpen,
   Plus,
   Search,
   Settings2,
   Prompt,
-  Boxes,
   Gamepad2,
-  Map,
   Library,
   Box,
   Mountain,
@@ -88,10 +78,8 @@ const btn = (a, k, title) =>
   `<button data-do="${a}" class="icon" title="${title}" aria-label="${title}">${icon(k)}</button>`;
 const views = {
   agents: ["Prompt", "Agents"],
-  map: ["Map", "Carte"],
-  atelier: ["Boxes", "Ateliers"],
-  assets: ["Library", "Assets"],
-  game: ["Gamepad2", "Mon jeu"],
+  assets: ["Library", "Créations"],
+  game: ["Gamepad2", "Roblox Studio"],
 };
 const logo = `<img class="logo" src="${logoURL}" alt="">`;
 let project = "",
@@ -109,7 +97,6 @@ let project = "",
   toastTimer,
   dispose = () => {},
   generation = 0,
-  mode = "3d",
   recent = [],
   activeAsset = null;
 const saved = (key) => {
@@ -122,19 +109,17 @@ const saved = (key) => {
 const save = (key, v) => localStorage.setItem("vf2-" + key, JSON.stringify(v));
 let font = saved("font") || 14;
 $("#app").innerHTML =
-  `<header><button class="brand" data-do="home">${logo} VibeForge</button><div class="tabs"></div>${btn("open", "Plus", "Ouvrir un autre projet")}<span class="space"></span><button class="search" data-do="find">${icon("Search", 14)} Rechercher <kbd>Ctrl K</kbd></button><button class="sync" data-page="game"><i class="led"></i><span>Studio hors ligne</span></button>${btn("settings", "Settings2", "Paramètres")}</header>
-<nav><div class="navleft">${btn("open", "FolderOpen", "Ouvrir un dossier")}<span id="project">Aucun projet</span></div><div class="switch">${Object.entries(
-    views,
-  )
-    .map(
-      ([id, [i, t]]) =>
-        `<button data-page="${id}">${icon(i, 15)} ${t}</button>`,
-    )
-    .join(
-      "",
-    )}</div><div class="right"><button class="add" data-do="add">${icon("Plus")} Ajouter un agent</button></div></nav>
-<main><section id="agents"><div id="empty" class="grid-bg"><canvas id="terrain"></canvas><div class="welcome"><div class="symbol">${icon("Prompt", 32)}</div><h1></h1><p></p><div id="start"></div><div id="recent"></div></div></div><div id="panes"></div></section><section id="other" hidden></section></main>
-<footer><span id="count"></span><span class="space"></span><span id="hint"></span><span class="version">VibeForge 2</span></footer><dialog><div class="dialogtitle"><b></b>${btn("dismiss", "X", "Fermer")}</div><div id="dialogbody"></div></dialog><div id="toast" role="status"></div><div class="splash">${logo}VibeForge</div>`;
+  `<header><button class="brand" data-do="home" title="Accueil">${logo} VibeForge</button>
+ <div class="projectnav"><button data-do="projects" id="projectMenu">${icon("Folder", 15)}<span id="project"></span>${icon("ChevronDown", 13)}</button></div>
+ <div class="switch">${Object.entries(views)
+   .filter(([id]) => id !== "game")
+   .map(
+     ([id, [i, t]]) => `<button data-page="${id}">${icon(i, 15)} ${t}</button>`,
+   )
+   .join("")}</div>
+ <span class="space"></span><button class="search icon" data-do="find" title="Recherche rapide · Ctrl K">${icon("Search", 16)}</button><button class="sync" data-page="game"><i class="led"></i><span>Détection…</span></button>${btn("settings", "Settings2", "Réglages")}<button class="add" data-do="add" title="Ajouter un agent · Ctrl Maj N">${icon("Plus")} Agent</button></header>
+<main><section id="agents"><div id="empty"><canvas id="terrain" aria-hidden="true"></canvas><div class="welcome"><h1></h1><p></p><div id="start"></div><div id="recent"></div></div></div><div id="panes"></div></section><section id="other" hidden></section></main>
+<footer><span id="count"></span><span class="space"></span><span id="hint"></span><span class="version">2.0 alpha 2</span></footer><dialog><div class="dialogtitle"><b></b>${btn("dismiss", "X", "Fermer")}</div><div id="dialogbody"></div></dialog><div id="toast" role="status"></div><div class="splash">${logo}VibeForge</div>`;
 const modal = $("dialog");
 function notice(e) {
   if (modal.open) {
@@ -159,92 +144,77 @@ function show(title, html) {
   $("#dialogbody").innerHTML = html;
   if (!modal.open) modal.showModal();
 }
-function meshBackdrop() {
-  const canvas = $("#terrain"),
-    w = canvas.clientWidth,
-    h = canvas.clientHeight;
-  if (!w || !h) return;
-  canvas.width = w * 1.5;
-  canvas.height = h * 1.5;
-  const c = canvas.getContext("2d");
-  c.scale(1.5, 1.5);
-  const point = (u, v) => {
-    const x = (u - 0.5) * (1 + v * 0.85) + 0.5;
-    const fall = Math.pow(2 * Math.abs(x - 0.5), 1.6);
-    const ridge =
-      Math.sin(u * 19 + v * 3) * 0.035 +
-      Math.cos(u * 8.1 - v * 4) * 0.045 +
-      Math.sin(u * 35 - v * 1.4) * 0.012;
-    return [
-      w * x,
-      h *
-        (0.78 + v * 0.36 - fall * (0.22 + ridge * 2) + ridge * (1 - v) * 0.55),
-    ];
+const canvas = $("#terrain");
+let sceneFrame;
+new ResizeObserver(() => {
+  cancelAnimationFrame(sceneFrame);
+  sceneFrame = requestAnimationFrame(() => landscape(canvas));
+}).observe(canvas);
+function projectMenu() {
+  const list = [...new Set([...projects, ...recent])];
+  show(
+    "Projets",
+    `<div class="choices">${list.map((p, i) => `<button data-project="${i}" title="${esc(p)}">${icon("Folder")} ${esc(basename(p))} <small>${sessions.filter((s) => s.project === p && !s.ended).length || ""}</small> ${p === project ? icon("Check") : ""}</button>`).join("")}</div><button id="newFolder" class="secondary">${icon("FolderOpen")} Ouvrir un autre dossier</button>`,
+  );
+  $("#newFolder").onclick = () => {
+    modal.close();
+    choose().catch(notice);
   };
-  for (let j = 0; j < 27; j++) {
-    let v = j / 26;
-    c.beginPath();
-    for (let i = 0; i <= 105; i++) c.lineTo(...point(i / 105, v));
-    c.strokeStyle = `rgba(100,211,172,${0.19 - 0.11 * v})`;
-    c.stroke();
-  }
-  for (let i = 0; i <= 105; i++) {
-    c.beginPath();
-    for (let j = 0; j <= 26; j++) c.lineTo(...point(i / 105, j / 26));
-    c.strokeStyle = "rgba(100,211,172,.105)";
-    c.stroke();
-  }
+  all("[data-project]").forEach(
+    (b, i) =>
+      (b.onclick = () => {
+        modal.close();
+        switchProject(list[i]);
+      }),
+  );
 }
-new ResizeObserver(meshBackdrop).observe($("#empty"));
 function renderHeader() {
-  $(".tabs").innerHTML = projects
-    .map(
-      (p, i) =>
-        `<button data-project="${i}" class="tab ${p === project ? "chosen" : ""}" title="${esc(p)}">${icon("Folder", 14)}<span>${esc(basename(p))}</span></button>`,
-    )
-    .join("");
-  $("#project").textContent = project ? basename(project) : "Aucun projet";
+  $("#app").classList.toggle("landing", !project && page === "agents");
+  $(".projectnav").hidden = !project;
+  $(".switch").hidden = !project;
+  $(".add").hidden = !project;
+  $("#project").textContent = basename(project);
   $("#project").title = project;
-  all(".switch button").forEach((b) =>
+  all("[data-page]").forEach((b) =>
     b.classList.toggle("chosen", b.dataset.page === page),
   );
+  const active = sessions.filter((s) => !s.ended).length;
+  const detected = clis.filter(
+    (c) => c.id !== "powershell" && c.installed,
+  ).length;
   $("#count").innerHTML =
-    icon("Prompt", 13) +
+    icon("Prompt", 14) +
     " " +
-    sessions.filter((x) => !x.ended).length +
-    " / 4 terminaux actifs";
+    (active
+      ? active + " / 4 terminaux actifs"
+      : detected
+        ? detected + " agent" + (detected > 1 ? "s détectés" : " détecté")
+        : "Aucun agent détecté");
   $("#hint").textContent =
     page === "game"
-      ? "Synchronisation locale · une scène à la fois"
-      : page === "agents"
-        ? "Ctrl + Maj + N   Nouvel agent"
-        : "Enregistrement local dans le projet";
-  $(".add").disabled = sessions.filter((x) => !x.ended).length >= 4;
+      ? "Connexion locale"
+      : project
+        ? "Ctrl + Maj + N    Nouvel agent"
+        : "Ctrl + K    Recherche";
+  $(".add").disabled = active >= 4;
 }
 function renderEmpty() {
-  const installed = clis.filter((c) => c.installed && c.id !== "powershell");
   $(".welcome h1").textContent = project
-    ? "Lancer un agent"
-    : "Ouvrir un projet";
+    ? basename(project)
+    : "Bienvenue sur VibeForge";
   $(".welcome p").textContent = project
-    ? basename(project) +
-      "  ·  " +
-      (installed.length
-        ? installed.length +
-          " CLI IA détecté" +
-          (installed.length > 1 ? "s" : "")
-        : "Aucun CLI IA détecté")
-    : "Choisis le dossier de ton jeu pour ouvrir les terminaux et les ateliers.";
+    ? "Choisis un agent pour travailler sur ton jeu."
+    : "Ouvre le dossier de ton jeu Roblox pour commencer.";
   $("#start").innerHTML = project
-    ? `<button class="primary" data-do="launch">${icon("Prompt")} Lancer ${providers[selected]}</button><button class="secondary" data-do="add">Choisir un autre agent ${icon("ChevronDown")}</button>`
-    : `<button class="primary" data-do="open">${icon("FolderOpen")} Choisir un dossier ${icon("ArrowRight")}</button>`;
+    ? `<button class="primary" data-do="launch">${icon("Prompt", 18)} Lancer ${providers[selected]}</button><button class="secondary" data-do="add">Changer d’agent ${icon("ChevronDown", 14)}</button>`
+    : `<button class="primary" data-do="open">${icon("FolderOpen", 18)} Ouvrir un projet ${icon("ArrowRight", 16)}</button>`;
   $("#recent").innerHTML = project
     ? ""
     : recent
         .slice(0, 3)
         .map(
           (p, i) =>
-            `<button data-recent="${i}" title="${esc(p)}">${icon("Folder", 14)} ${esc(basename(p))} ${icon("ArrowUpRight", 13)}</button>`,
+            `<button data-recent="${i}" title="${esc(p)}">${icon("Folder", 14)} <span>${esc(basename(p))}</span> ${icon("ArrowUpRight", 13)}</button>`,
         )
         .join("");
 }
@@ -476,7 +446,7 @@ function settings() {
 function search() {
   show(
     "Recherche rapide",
-    `<input id="query" placeholder="Projet, agent, atelier…" autocomplete="off"><div class="choices" id="results"></div>`,
+    `<input id="query" placeholder="Projet ou agent…" autocomplete="off"><div class="choices" id="results"></div>`,
   );
   const query = $("#query"),
     targets = [
@@ -489,14 +459,6 @@ function search() {
       ...clis
         .filter((x) => x.installed)
         .map((c) => ["Prompt", providers[c.id], () => launch(c.id)]),
-      ...Object.entries(modes).map(([key, v]) => [
-        v.icon,
-        v.name,
-        () => {
-          mode = key;
-          go(key === "world" ? "map" : "atelier");
-        },
-      ]),
     ];
   query.oninput = () => {
     const found = targets.filter((t) =>
@@ -521,12 +483,7 @@ function search() {
   query.focus();
 }
 async function go(next) {
-  if (
-    !project &&
-    ["map", "atelier", "assets"].includes(next) &&
-    !(await choose())
-  )
-    return;
+  if (!project && next === "assets" && !(await choose())) return;
   dispose();
   dispose = () => {};
   generation++;
@@ -539,149 +496,134 @@ async function go(next) {
   if (page === "agents") layout();
   else if (page === "game") game();
   else if (page === "assets") await library();
-  else {
-    if (page === "map") mode = "world";
-    else if (mode === "world") mode = "3d";
-    atelier();
-  }
 }
+let studioOpen = null,
+  checking = false,
+  reportPending = false;
 function updateStatus() {
-  const label = !connected.running
-    ? "Serveur arrêté"
-    : connected.connected
-      ? connected.writes
-        ? "Studio connecté"
-        : "Lecture seule"
-      : "En attente de Studio";
+  const live = connected.connected,
+    running = connected.running;
+  const label = live
+    ? connected.writes
+      ? "Studio connecté"
+      : "Lecture seule"
+    : running
+      ? "En attente de Studio"
+      : studioOpen
+        ? "Studio détecté"
+        : "Roblox Studio";
+  const sync = $(".sync");
   $(".sync span").textContent = label;
-  $(".sync").classList.toggle("online", !!connected.connected);
+  sync.classList.toggle("online", !!live);
+  sync.classList.toggle("waiting", !!running && !live);
   if ($("#server")) {
-    $("#server").textContent = connected.running
+    $("#server").textContent = running
       ? "Arrêter le serveur"
       : "Activer le serveur";
-    $("#server").classList.toggle("primary", !connected.running);
-    $("#liveLabel").textContent = label;
-    $("#liveName").textContent = connected.connected
-      ? connected.studio
-      : "Aucune scène connectée";
-    all("[data-inspect]").forEach((x) => (x.disabled = !connected.connected));
+    $("#server").classList.toggle("primary", !running);
+    $("#statusOrb").dataset.state = live
+      ? "live"
+      : running
+        ? "waiting"
+        : "idle";
+    $("#liveLabel").textContent = live
+      ? connected.studio || "Studio connecté"
+      : running
+        ? "Connecte ta scène"
+        : "Roblox Studio";
+    $("#liveName").textContent = live
+      ? connected.writes
+        ? "Les agents peuvent modifier cette scène."
+        : "Lecture seule. Autorise les modifications dans le plugin si nécessaire."
+      : running
+        ? "Dans Studio, ouvre Plugins → Sync V2 puis clique sur « Connecter cette scène »."
+        : "Active la connexion locale pour travailler dans la scène ouverte.";
+    $("#detected").textContent =
+      live || studioOpen
+        ? "Ouvert"
+        : studioOpen === false
+          ? "Non détecté"
+          : "Détection indisponible";
+    $("#pluginInfo").textContent = plugin || "Vérification…";
+    $("#bridge").textContent = live
+      ? "Connecté"
+      : running
+        ? "En attente"
+        : "Arrêté";
+    $("#actions").hidden = !live;
+    all("[data-inspect]").forEach((b) => (b.disabled = reportPending || !live));
+    if (!live) $("#report").hidden = true;
   }
   const insert = $("#insert");
   if (insert)
     insert.disabled = !connected.writes || insert.dataset.busy === "true";
 }
 async function poll() {
-  connected = await invoke("status");
-  updateStatus();
+  if (checking) return;
+  checking = true;
+  try {
+    const before = connected.connected;
+    connected = await invoke("status");
+    if (page === "game" || studioOpen === null || !connected.running)
+      studioOpen = await invoke("studio_open").catch(() => null);
+    if (before && !connected.connected) notice("Studio déconnecté");
+    if (!before && connected.connected)
+      notice("Scène connectée · " + connected.studio);
+    updateStatus();
+  } finally {
+    checking = false;
+  }
 }
 function game() {
   $("#other").innerHTML =
-    `<div class="game"><div class="eyebrow">${icon("Radio")} ROBLOX STUDIO</div><h1>Mon jeu</h1><div class="surface"><div class="row"><div><h3 id="liveLabel"></h3><div id="liveName"></div></div><button id="server" class="secondary"></button></div><div class="row"><div><b>Plugin VibeForge Sync</b><p id="pluginInfo">${esc(plugin)}</p></div><button data-do="repair" class="secondary">${icon("RefreshCw")} Vérifier</button></div>
- <p>Active le serveur, puis ouvre <b>Plugins → Sync V2</b> dans Studio et clique sur <b>Connecter cette scène</b>. Tous les agents ouverts partagent la scène connectée. Autorise les modifications uniquement pour les projets de confiance. Le serveur local s’arrête à la fermeture de VibeForge.</p>
- <div class="line"><button class="secondary" data-inspect="inspect_scene">${icon("Layers")} Lire la scène</button><button class="secondary" data-inspect="audit_scene">${icon("Check")} Vérifier les objets</button></div><pre id="report" hidden></pre></div></div>`;
+    `${!project ? '<button class="backHome" data-do="home">← Accueil</button>' : ""}<div class="game"><div id="statusOrb">${icon("Gamepad2", 32)}</div><h1 id="liveLabel"></h1><p id="liveName"></p>
+ <button id="server" class="secondary"></button><div class="checks">
+ <div>${icon("Gamepad2")} Roblox Studio <span id="detected"></span></div>
+ <div>${icon("Layers")} Plugin Sync V2 <span id="pluginInfo"></span><button class="icon" title="Vérifier le plugin" data-do="repair">${icon("RefreshCw", 14)}</button></div>
+ <div>${icon("Radio")} Serveur local <span id="bridge"></span></div>
+ </div><div id="actions" class="line"><button class="secondary" data-inspect="inspect_scene">${icon("Layers")} Lire la scène</button><button class="secondary" data-inspect="audit_scene">${icon("Check")} Vérifier les objets</button></div><pre id="report" hidden></pre><p class="caution">Tous les agents ouverts partagent la scène connectée.</p></div>`;
   updateStatus();
-  $("#server").onclick = async () => {
+  poll().catch(notice);
+  $("#server").onclick = async ({ currentTarget: b }) => {
+    b.disabled = true;
     try {
       connected = await invoke("server", { enabled: !connected.running });
       updateStatus();
     } catch (e) {
       notice(e);
+    } finally {
+      b.disabled = false;
     }
   };
   all("[data-inspect]").forEach(
     (b) =>
       (b.onclick = async () => {
-        b.disabled = true;
+        reportPending = true;
+        updateStatus();
+        const out = $("#report");
         try {
           const r = await invoke("studio", {
             project,
             action: b.dataset.inspect,
             options: {},
           });
-          $("#report").hidden = false;
-          $("#report").textContent = JSON.stringify(r, null, 2);
+          if (connected.connected) {
+            out.hidden = false;
+            out.textContent = JSON.stringify(r, null, 2);
+          }
         } catch (e) {
           notice(e);
         } finally {
-          b.disabled = false;
+          reportPending = false;
+          updateStatus();
         }
       }),
   );
 }
-function field(name) {
-  if (name === "color")
-    return '<label class="control">Couleur<input name="color" type="color" value="#81d9b6"></label>';
-  if (name === "rig")
-    return '<label class="control">Rig<select name="rig"><option>R15</option><option>R6</option></select></label>';
-  let [label, value, min, max, step] = fields[name];
-  if (mode === "world" && ["width", "depth"].includes(name)) value = 72;
-  if (name === "duration" && mode === "music") {
-    value = 8;
-    max = 24;
-  }
-  if (name === "duration" && mode === "sfx") {
-    value = 1;
-    min = 0.1;
-    max = 24;
-  }
-  return `<label class="control">${label}<input required type="number" name="${name}" min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
-}
-function atelier() {
-  const m = modes[mode];
-  $("#other").innerHTML = `<div class="workspace"><aside>${
-    page === "map"
-      ? ""
-      : `<div class="engines">${Object.entries(modes)
-          .filter(([k]) => k !== "world")
-          .map(
-            ([k, v]) =>
-              `<button data-mode="${k}" class="${k === mode ? "chosen" : ""}">${icon(v.icon)} ${v.name}</button>`,
-          )
-          .join("")}</div>`
-  }
- <form id="create"><h3>${m.name}</h3><label>Nom<input name="name" maxlength="60" placeholder="${m.name}"></label>
- <label>Modèle<select name="preset">${Object.entries(m.presets)
-   .map(([k, v]) => `<option value="${k}">${v}</option>`)
-   .join(
-     "",
-   )}</select></label>${m.fields.map(field).join("")}<button class="primary" type="submit">${icon("Plus")} Créer dans Assets</button></form></aside>
- <div class="preview grid-bg"><div id="viewer"><div class="center">${icon(m.icon, 46)}<h2>${m.name}</h2><p>Choisis les paramètres pour créer ton fichier ${m.ext}.</p></div></div><div id="details"></div></div></div>`;
-  const form = $("#create");
-  form.onchange = () => {
-    if (mode === "3d") {
-      const preset = form.elements.preset.value;
-      form.elements.floors.parentElement.hidden = preset !== "building";
-      form.elements.floors.disabled = preset !== "building";
-    }
-  };
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    const button = form.querySelector("button");
-    const rev = generation;
-    button.disabled = true;
-    try {
-      const options = {};
-      for (const [k, v] of new FormData(form)) {
-        if (k === "color") options.color = rgb(v);
-        else if (k in fields) options[k] = Number(v);
-        else if (v) options[k] = v;
-      }
-      const a = await invoke("generate", { project, kind: mode, options });
-      if (rev === generation) {
-        notice("Création enregistrée dans Assets");
-        await preview(a);
-      }
-    } catch (e) {
-      notice(e);
-    } finally {
-      button.disabled = false;
-    }
-  };
-}
 async function library() {
   const rev = generation;
   $("#other").innerHTML =
-    `<div class="workspace"><aside class="library"><div class="line"><h3>Bibliothèque</h3><span class="space"></span>${btn("reload", "RefreshCw", "Actualiser")}${btn("folder", "FolderOpen", "Afficher les fichiers")}</div><input id="filter" type="search" placeholder="Filtrer les créations"><div id="assetlist"></div></aside><div class="preview grid-bg"><div id="viewer"><div class="center">${icon("Library", 40)}<h2>Assets du projet</h2><p>Les créations de tes agents et des ateliers apparaissent ici.</p><button data-page="atelier" class="secondary">Ouvrir les ateliers</button></div></div><div id="details"></div></div></div>`;
+    `<div class="workspace"><aside class="library"><div class="line"><h3>Bibliothèque</h3><span class="space"></span>${btn("reload", "RefreshCw", "Actualiser")}${btn("folder", "FolderOpen", "Afficher les fichiers")}</div><input id="filter" type="search" placeholder="Filtrer les créations"><div id="assetlist"></div></aside><div class="preview grid-bg"><div id="viewer"><div class="center">${icon("Library", 40)}<h2>Créations du projet</h2><p>Les fichiers créés par tes agents apparaîtront ici.</p><button data-page="agents" class="secondary">Retour aux agents</button></div></div><div id="details"></div></div></div>`;
   const items = await invoke("assets", { project });
   if (rev !== generation) return;
   const draw = () => {
@@ -745,11 +687,7 @@ async function preview(a) {
   const data = await invoke("read_asset", { project, id: a.id });
   if (rev !== generation) return;
   el.replaceChildren();
-  const clean = await render(
-    el,
-    a,
-    Uint8Array.from(atob(data), (c) => c.charCodeAt(0)),
-  );
+  const clean = await render(el, a, new Uint8Array(data));
   if (rev !== generation) clean();
   else dispose = clean;
 }
@@ -760,14 +698,10 @@ document.addEventListener("click", async (e) => {
   try {
     if (d.page) return await go(d.page);
     if (d.recent !== undefined) return switchProject(recent[d.recent]);
-    if (d.project !== undefined) return switchProject(projects[d.project]);
+    if (d.do === "projects") return projectMenu();
     if (d.agent) {
       modal.close();
       return await launch(d.agent);
-    }
-    if (d.mode) {
-      mode = d.mode;
-      return await go("atelier");
     }
     if (d.mcp)
       return notice(await invoke("configure", { project, agent: d.mcp }));
@@ -860,7 +794,7 @@ async function boot() {
         ready:
           clis.length === 6 &&
           !!$("#start button") &&
-          all(".switch button").length === 5,
+          all(".switch button").length === 2,
       });
       return;
     }
@@ -870,8 +804,9 @@ async function boot() {
       plugin = String(e);
       notice(e);
     }
+    updateStatus();
     timer = setInterval(() => {
-      if (connected.running) poll().catch(notice);
+      if (connected.running || page === "game") poll().catch(notice);
     }, 1500);
   } catch (e) {
     notice(e);
@@ -880,4 +815,14 @@ async function boot() {
     setTimeout(() => $(".splash")?.remove(), 450);
   }
 }
+window.addEventListener("focus", () => {
+  studioOpen = null;
+  if (!checking) poll().catch(notice);
+  invoke("detect")
+    .then((next) => {
+      clis = next;
+      renderHeader();
+    })
+    .catch(notice);
+});
 boot();
