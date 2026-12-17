@@ -279,15 +279,32 @@ pub fn smoke() -> Result<()> {
         .openpty(size(100, 30))
         .map_err(err)?;
     let mut reader = pair.master.try_clone_reader().map_err(err)?;
-    let mut cmd = CommandBuilder::new("cmd.exe");
-    cmd.args(["/d", "/c", "echo VF_TERMINAL_OK"]);
-    let mut child = pair.slave.spawn_command(cmd).map_err(err)?;
-    drop(pair.slave);
+    let mut writer = pair.master.take_writer().map_err(err)?;
+    // The Windows backend requests the initial cursor position. In the app,
+    // xterm.js sends the matching CPR. This independent test has no WebView.
     let handle = thread::spawn(move || {
         let mut out = Vec::new();
-        let _ = reader.read_to_end(&mut out);
+        let mut buf = [0u8; 1024];
+        let mut answered = false;
+        while let Ok(n) = reader.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n]);
+            if !answered && out.windows(4).any(|s| s == b"\x1b[6n") {
+                answered = true;
+                let _ = writer.write_all(b"\x1b[1;1R").and_then(|_| writer.flush());
+            }
+            if out.len() > 65536 {
+                break;
+            }
+        }
         out
     });
+    let mut cmd = CommandBuilder::new("cmd.exe");
+    cmd.args(["/d", "/c", "echo", "VF_TERMINAL_OK"]);
+    let mut child = pair.slave.spawn_command(cmd).map_err(err)?;
+    drop(pair.slave);
     let status = child.wait().map_err(err)?;
     drop(pair.master);
     let output = handle.join().map_err(|_| "Lecture du PTY interrompue")?;

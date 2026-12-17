@@ -1,4 +1,14 @@
-# VibeForge
+# VibeForge 2 pour Windows
+
+La branche `v2` contient la refonte native dans [desktop](desktop). Les terminaux interactifs, la bibliothèque et les ateliers fonctionnent dans la même fenêtre. Le plugin Studio est intégré et la connexion est facultative.
+
+**[Installation et guide de la version 2](desktop/README.md)** · [Compilations Windows x64](https://github.com/mooncity845-cell/VibeForge/actions/workflows/v2.yml?query=branch%3Av2)
+
+---
+
+# Ancienne application Electron
+
+Les dossiers `app`, `core` et `studio` à la racine concernent uniquement la version 0.1.0. Les instructions ci-dessous ne s’appliquent qu’à cette version.
 
 Un atelier IA local pour créer des jeux Roblox depuis Windows. Interface originale, sans terminal permanent et sans abonnement VibeForge. Les CLI et services IA externes conservent leurs propres comptes, conditions d'utilisation et quotas.
 
@@ -49,3 +59,4 @@ Sous Windows, `npm run build:win` produit les installateurs dans `dist/`.
 - Grok Build : https://github.com/xai-org/grok-build
 - Antigravity : https://antigravity.google/docs/cli/headless/
 - Roblox : https://create.roblox.com/docs/cloud-services/http-service
+

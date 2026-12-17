@@ -490,7 +490,7 @@ fn ui(a: &Value) -> Result<Value> {
             ];
             for row in 0..3 {
                 for col in 0..4 {
-                    items.push(json!({"type":"button","name":format!("Slot_{row}_{col}"),"x":0.29+col as f32*0.108,"y":0.35+row as f32*0.13,"w":0.095,"h":0.11,"color":"#344650","text":"","fontSize":16}));
+                    items.push(json!({"type":"button","name":format!("Slot_{row}_{col}"),"x":0.29+col as f32*0.108,"y":0.35+row as f32*0.13,"w":0.095,"h":0.11,"color":if row==0 && col==0 {hex.as_str()} else {"#344650"},"text":"","fontSize":16}));
                 }
             }
             json!(items)

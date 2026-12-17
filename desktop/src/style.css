@@ -141,24 +141,17 @@ header {
   padding: 5px 10px 5px 0;
 }
 .logo {
-  display: inline-flex;
-  gap: 3px;
-  transform: skew(-19deg);
-  align-items: end;
-  height: 22px;
-  margin: 0 4px;
+  width: 29px;
+  height: 29px;
+  border-radius: 8px;
 }
-.logo i {
-  width: 5px;
-  height: 100%;
-  border-radius: 1px;
-  background: var(--mint);
+.splash .logo {
+  width: 44px;
+  height: 44px;
 }
-.logo i:first-child {
-  height: 60%;
-}
-.logo i:nth-child(2) {
-  height: 80%;
+#dialogStatus {
+  color: var(--mint);
+  overflow-wrap: anywhere;
 }
 .tabs {
   align-self: stretch;
@@ -207,7 +200,6 @@ header {
   gap: 10px;
 }
 kbd {
-  font: 11px inherit;
   font-family: inherit;
   font-size: 10px;
   padding: 1px 5px;

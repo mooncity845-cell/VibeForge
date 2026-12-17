@@ -1,3 +1,4 @@
+import logoURL from "../src-tauri/icons/icon.png";
 import "./style.css";
 import "@xterm/xterm/css/xterm.css";
 import { Terminal } from "@xterm/xterm";
@@ -16,7 +17,6 @@ import {
   Gamepad2,
   Map,
   Library,
-  Plug,
   Box,
   Mountain,
   PanelsTopLeft,
@@ -27,25 +27,15 @@ import {
   X,
   Maximize2,
   Minimize2,
-  Columns2,
   GripVertical,
   ChevronDown,
   ArrowRight,
   RefreshCw,
   Check,
-  ArrowLeft,
-  PanelTop,
   Folder,
-  SlidersHorizontal,
   Radio,
-  Copy,
   Layers,
-  Play,
-  Square,
-  File,
-  Trash2,
   ArrowUpRight,
-  MoveHorizontal,
 } from "lucide";
 import {
   providers,
@@ -65,7 +55,6 @@ const icons = {
   Gamepad2,
   Map,
   Library,
-  Plug,
   Box,
   Mountain,
   PanelsTopLeft,
@@ -76,25 +65,15 @@ const icons = {
   X,
   Maximize2,
   Minimize2,
-  Columns2,
   GripVertical,
   ChevronDown,
   ArrowRight,
   RefreshCw,
   Check,
-  ArrowLeft,
-  PanelTop,
   Folder,
-  SlidersHorizontal,
   Radio,
-  Copy,
   Layers,
-  Play,
-  Square,
-  File,
-  Trash2,
   ArrowUpRight,
-  MoveHorizontal,
 };
 const icon = (k, s = 16) =>
   createElement(icons[k], {
@@ -114,7 +93,7 @@ const views = {
   assets: ["Library", "Assets"],
   game: ["Gamepad2", "Mon jeu"],
 };
-const logo = `<span class="logo"><i></i><i></i><i></i></span>`;
+const logo = `<img class="logo" src="${logoURL}" alt="">`;
 let project = "",
   projects = [],
   page = "agents",
@@ -158,6 +137,18 @@ $("#app").innerHTML =
 <footer><span id="count"></span><span class="space"></span><span id="hint"></span><span class="version">VibeForge 2</span></footer><dialog><div class="dialogtitle"><b></b>${btn("dismiss", "X", "Fermer")}</div><div id="dialogbody"></div></dialog><div id="toast" role="status"></div><div class="splash">${logo}VibeForge</div>`;
 const modal = $("dialog");
 function notice(e) {
+  if (modal.open) {
+    let line = $("#dialogStatus");
+    if (!line) {
+      line = document.createElement("p");
+      line.id = "dialogStatus";
+      line.role = "status";
+      $("#dialogbody").append(line);
+    }
+    line.textContent = String(e?.message || e);
+    line.scrollIntoView({ block: "nearest" });
+    return;
+  }
   clearTimeout(toastTimer);
   $("#toast").textContent = String(e?.message || e);
   $("#toast").classList.add("show");
@@ -223,9 +214,11 @@ function renderHeader() {
     sessions.filter((x) => !x.ended).length +
     " / 4 terminaux actifs";
   $("#hint").textContent =
-    page === "agents"
-      ? "Ctrl + Maj + N   Nouvel agent"
-      : "Enregistrement local dans le projet";
+    page === "game"
+      ? "Synchronisation locale · une scène à la fois"
+      : page === "agents"
+        ? "Ctrl + Maj + N   Nouvel agent"
+        : "Enregistrement local dans le projet";
   $(".add").disabled = sessions.filter((x) => !x.ended).length >= 4;
 }
 function renderEmpty() {
@@ -376,10 +369,17 @@ async function launch(agent) {
   });
   s.ro.observe(el.querySelector(".term"));
   term.onResize(({ cols, rows }) => {
-    if (s.ready) invoke("resize", { id, cols, rows }).catch(notice);
+    if (s.ready && !s.ended) invoke("resize", { id, cols, rows }).catch(notice);
   });
+  // ConPTY may query xterm before the launch promise resolves.
+  let pendingInput = "";
   term.onData((data) => {
-    if (s.ready && !s.ended) invoke("input", { id, data }).catch(notice);
+    if (s.ended) return;
+    if (!s.ready) {
+      pendingInput += data;
+      return;
+    }
+    invoke("input", { id, data }).catch(notice);
   });
   term.attachCustomKeyEventHandler((e) => {
     if (
@@ -437,6 +437,10 @@ async function launch(agent) {
     if (!sessions.includes(s)) return invoke("kill", { id });
     if (!s.ended) {
       s.ready = true;
+      if (pendingInput) {
+        invoke("input", { id, data: pendingInput }).catch(notice);
+        pendingInput = "";
+      }
       el.querySelector(".live").textContent = "Actif";
       fit.fit();
       term.focus();
@@ -562,7 +566,9 @@ function updateStatus() {
       : "Aucune scène connectée";
     all("[data-inspect]").forEach((x) => (x.disabled = !connected.connected));
   }
-  if ($("#insert")) $("#insert").disabled = !connected.writes;
+  const insert = $("#insert");
+  if (insert)
+    insert.disabled = !connected.writes || insert.dataset.busy === "true";
 }
 async function poll() {
   connected = await invoke("status");
@@ -571,7 +577,7 @@ async function poll() {
 function game() {
   $("#other").innerHTML =
     `<div class="game"><div class="eyebrow">${icon("Radio")} ROBLOX STUDIO</div><h1>Mon jeu</h1><div class="surface"><div class="row"><div><h3 id="liveLabel"></h3><div id="liveName"></div></div><button id="server" class="secondary"></button></div><div class="row"><div><b>Plugin VibeForge Sync</b><p id="pluginInfo">${esc(plugin)}</p></div><button data-do="repair" class="secondary">${icon("RefreshCw")} Vérifier</button></div>
- <p>Active le serveur, puis ouvre <b>Plugins → Sync V2</b> dans Studio et clique sur <b>Connecter cette scène</b>. Autorise les modifications pour insérer des objets. Le serveur local s’arrête à la fermeture de VibeForge.</p>
+ <p>Active le serveur, puis ouvre <b>Plugins → Sync V2</b> dans Studio et clique sur <b>Connecter cette scène</b>. Tous les agents ouverts partagent la scène connectée. Autorise les modifications uniquement pour les projets de confiance. Le serveur local s’arrête à la fermeture de VibeForge.</p>
  <div class="line"><button class="secondary" data-inspect="inspect_scene">${icon("Layers")} Lire la scène</button><button class="secondary" data-inspect="audit_scene">${icon("Check")} Vérifier les objets</button></div><pre id="report" hidden></pre></div></div>`;
   updateStatus();
   $("#server").onclick = async () => {
@@ -645,7 +651,7 @@ function atelier() {
     if (mode === "3d") {
       const preset = form.elements.preset.value;
       form.elements.floors.parentElement.hidden = preset !== "building";
-      form.elements.depth.parentElement.hidden = false;
+      form.elements.floors.disabled = preset !== "building";
     }
   };
   form.onsubmit = async (e) => {
@@ -662,7 +668,7 @@ function atelier() {
       }
       const a = await invoke("generate", { project, kind: mode, options });
       if (rev === generation) {
-        notice(a.name + " enregistré");
+        notice("Création enregistrée dans Assets");
         await preview(a);
       }
     } catch (e) {
@@ -717,7 +723,9 @@ async function preview(a) {
     `<div><b>${esc(a.name)}</b><small>${modes[a.kind].ext} · ${(a.bytes / 1024).toFixed(1)} Ko ${a.payload.triangles ? " · " + Number(a.payload.triangles) + " triangles" : ""}</small></div><span class="space"></span>${isStudio ? '<button id="insert" class="secondary" title="Active les modifications dans Studio pour insérer">Insérer dans Studio</button>' : ""}<button class="secondary" data-do="folder">${icon("FolderOpen")} Fichiers</button>`;
   updateStatus();
   if ($("#insert"))
-    $("#insert").onclick = async () => {
+    $("#insert").onclick = async ({ currentTarget: button }) => {
+      button.disabled = true;
+      button.dataset.busy = "true";
       try {
         const r = await invoke("studio", {
           project,
@@ -727,6 +735,9 @@ async function preview(a) {
         notice("Créé dans Studio · " + (r.path || r.name));
       } catch (e) {
         notice(e);
+      } finally {
+        delete button.dataset.busy;
+        updateStatus();
       }
     };
   const { render } = await import("./preview.js");
@@ -786,12 +797,17 @@ document.addEventListener("click", async (e) => {
         break;
       case "detect":
         clis = await invoke("detect");
+        if (
+          !clis.some((c) => c.id === selected && c.installed) ||
+          (selected === "powershell" && !saved("agent"))
+        )
+          selected = clis.find((c) => c.installed)?.id || "powershell";
         settings();
         renderEmpty();
         break;
       case "repair":
         plugin = await invoke("plugin");
-        $("#pluginInfo").textContent = plugin;
+        if ($("#pluginInfo")) $("#pluginInfo").textContent = plugin;
         break;
       case "reload":
         await go("assets");

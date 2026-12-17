@@ -64,5 +64,11 @@ try {
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }
-execute(["--test-pty"]);
-execute(["--smoke"]);
+for (const probe of ["--smoke", "--test-pty"]) {
+  try {
+    execute([probe]);
+  } catch (e) {
+    console.error(e);
+    process.exitCode = 1;
+  }
+}
