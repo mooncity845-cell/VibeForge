@@ -222,6 +222,17 @@ local function emit(p,a)
             emitter.Transparency=NumberSequence.new(1-opacity,1)
         end
     end
+    if a.curve then
+        local colors,sizes,alpha={},{},{}
+        for i,k in ipairs(a.curve) do
+            colors[i]=ColorSequenceKeypoint.new(k.time,color(k.color))
+            sizes[i]=NumberSequenceKeypoint.new(k.time,k.size)
+            alpha[i]=NumberSequenceKeypoint.new(k.time,1-k.opacity)
+        end
+        emitter.Color=ColorSequence.new(colors)
+        emitter.Size=NumberSequence.new(sizes)
+        emitter.Transparency=NumberSequence.new(alpha)
+    end
     if a.spin then emitter.RotSpeed=NumberRange.new(a.spin) end
     if a.stretch then emitter.Squash=NumberSequence.new(a.stretch) end
     local offset=tonumber(a.offset) or 0
@@ -358,10 +369,20 @@ handlers.create_ui=function(a)
         box.ZIndex=i
         local fill=Color3.fromHex(item.color or "#90EDC2")
         box.BackgroundColor3=fill
+        if (item.outline or 0)>0 then
+            create("UIStroke",{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Thickness=item.outline,Color=Color3.new(1,1,1),Transparency=0.55},box)
+        end
+        if item.gradient then
+            create("UIGradient",{Color=ColorSequence.new(Color3.new(1,1,1),color(item.gradient)),Rotation=90},box)
+        end
         if class~="Frame" then
             box.Font=Enum.Font.GothamMedium
             box.Text=tostring(item.text or ""):sub(1,150)
             box.TextWrapped=true
+            if item.autoFit then
+                box.TextScaled=true
+                create("UITextSizeConstraint",{MinTextSize=8,MaxTextSize=math.clamp(item.fontSize,8,90)},box)
+            end
             box.TextXAlignment=item.align=="left" and Enum.TextXAlignment.Left or item.align=="right" and Enum.TextXAlignment.Right or Enum.TextXAlignment.Center
             box.TextSize=math.clamp(tonumber(item.fontSize) or 16,8,90)
             if kind=="label" then

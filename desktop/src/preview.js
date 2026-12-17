@@ -43,6 +43,19 @@ function screen(host, p) {
       n.style.backgroundColor = color;
       if (parseInt(color.slice(3, 5), 16) > 153) n.style.color = "#111d19";
     }
+    if (item.outline)
+      n.style.outline = (item.outline * 100) / p.width + "cqw solid #ffffff73";
+    if (item.gradient && ["frame", "button"].includes(type)) {
+      const rgb = item.gradient.map((v, i) =>
+        Math.round(v * parseInt(color.slice(1 + i * 2, 3 + i * 2), 16)),
+      );
+      n.style.backgroundImage =
+        "linear-gradient(" + color + ",rgb(" + rgb.join(",") + "))";
+    }
+    if (item.autoFit) {
+      n.style.whiteSpace = "normal";
+      n.style.overflowWrap = "anywhere";
+    }
     n.textContent = item.text || "";
     byName.set(item.name, n);
     n.hidden = !!item.hidden;
@@ -172,20 +185,32 @@ function particles(host, p) {
         s.dy = (s.dy + dt * acc[1]) * drag;
         s.x += dt * s.dx;
         s.y += dt * s.dy;
-        const color = p.color.map((v, k) =>
-          Math.round(255 * (v * (1 - f) + (p.endColor || p.color)[k] * f)),
+        const ix = p.curve?.findIndex((k) => k.time > f);
+        const first = ix > 0 ? p.curve[ix - 1] : p,
+          last = ix > 0 ? p.curve[ix] : null;
+        const u = last ? (f - first.time) / (last.time - first.time) : f;
+        const color = first.color.map((v, k) =>
+          Math.round(
+            255 * (v * (1 - u) + (last?.color || p.endColor || p.color)[k] * u),
+          ),
         );
         ctx.fillStyle = "rgb(" + color.join(",") + ")";
         const fade = p.fadeIn || 0;
-        ctx.globalAlpha =
-          (f < fade ? f / fade : (1 - f) / (1 - fade)) *
-          (p.opacity ?? (smoke ? 0.4 : 1));
+        ctx.globalAlpha = last
+          ? first.opacity * (1 - u) + last.opacity * u
+          : (f < fade ? f / fade : (1 - f) / (1 - fade)) *
+            (p.opacity ?? (smoke ? 0.4 : 1));
         const radius =
           p.size == null
             ? smoke
               ? 10 + f * 46
               : 1.2 + 2 * (1 - f)
-            : Math.max(0.5, scale * 0.5 * (p.size * (1 - f) + p.endSize * f));
+            : Math.max(
+                0.5,
+                scale *
+                  0.5 *
+                  (first.size * (1 - u) + (last?.size ?? p.endSize) * u),
+              );
         ctx.beginPath();
         ctx.ellipse(
           canvas.width / 2 + s.x * scale,
@@ -312,21 +337,30 @@ function mannequin(T, rig) {
     },
   };
 }
-async function scene(host, a, bytes) {
+async function scene(host, a, bytes, views) {
   const [T, { OrbitControls }] = await Promise.all([
     import("three"),
     import("three/addons/controls/OrbitControls.js"),
   ]);
   const anim = a.kind === "animation",
     rig = anim ? mannequin(T, a.payload.rig) : null;
-  let model = rig?.root;
+  let model = rig?.root,
+    mixer,
+    clip;
   if (!anim) {
     const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
     const manager = new T.LoadingManager();
-    manager.setURLModifier(() => {
+    manager.setURLModifier((url) => {
+      if (url.startsWith("blob:")) return url;
       throw Error("Ressource externe refusée");
     });
-    model = (await new GLTFLoader(manager).parseAsync(bytes.buffer, "")).scene;
+    const loaded = await new GLTFLoader(manager).parseAsync(bytes.buffer, "");
+    model = loaded.scene;
+    clip = loaded.animations[0];
+    if (clip) {
+      mixer = new T.AnimationMixer(model);
+      mixer.clipAction(clip).play();
+    }
   }
   const world = new T.Scene(),
     camera = new T.PerspectiveCamera(39, 1, 0.01, 2000);
@@ -396,7 +430,58 @@ async function scene(host, a, bytes) {
   });
   ro.observe(host);
   let raf;
-  if (rig) {
+  if (views) {
+    grid.visible = false;
+    world.background = new T.Color(0x252a34);
+    renderer.setPixelRatio(1);
+    renderer.setSize(640, 448, false);
+    camera.aspect = 640 / 448;
+    camera.updateProjectionMatrix();
+    for (const [label, x, y, z, t] of [
+      ["Front", 0, 0.12, -2.15, 0],
+      ["Rear three-quarter", -1.38, 0.86, 1.52, 0],
+      ["Elevated side", 1.58, 1.18, -0.75, 0.5],
+    ]) {
+      if (mixer) mixer.setTime(clip.duration * t);
+      const bounds = new T.Box3().setFromObject(model, true);
+      const focus = bounds.getCenter(new T.Vector3());
+      const axis = new T.Vector3(x, y, z).normalize();
+      const right = new T.Vector3().crossVectors(camera.up, axis).normalize();
+      const up = new T.Vector3().crossVectors(axis, right);
+      const half = bounds.getSize(new T.Vector3()).multiplyScalar(0.5);
+      const tan = Math.tan(T.MathUtils.degToRad(camera.fov / 2));
+      let distance = 0;
+      for (const i of [-1, 1])
+        for (const j of [-1, 1])
+          for (const k of [-1, 1]) {
+            const v = new T.Vector3(half.x * i, half.y * j, half.z * k);
+            distance = Math.max(
+              distance,
+              v.dot(axis) +
+                (1.15 *
+                  Math.max(
+                    Math.abs(v.dot(up)),
+                    Math.abs(v.dot(right)) / camera.aspect,
+                  )) /
+                  tan,
+            );
+          }
+      camera.position
+        .copy(focus)
+        .addScaledVector(axis, Math.max(0.05, distance));
+      camera.lookAt(focus);
+      camera.far = Math.max(camera.far, distance + half.length() + 10);
+      camera.updateProjectionMatrix();
+      paint();
+      const png = renderer.domElement.toDataURL("image/png");
+      if (!png.startsWith("data:image/png;base64,"))
+        throw Error("Capture WebGL indisponible");
+      views.push(
+        { type: "text", text: label + (mixer && t ? " · mid-animation" : "") },
+        { type: "image", mimeType: "image/png", data: png.split(",")[1] },
+      );
+    }
+  } else if (rig || mixer) {
     const bar = node(host, "div", "timeline"),
       toggle = node(bar, "button", "secondary"),
       slider = node(bar, "input"),
@@ -404,7 +489,7 @@ async function scene(host, a, bytes) {
     let playing = true,
       start = performance.now(),
       pos = 0;
-    const p = a.payload;
+    const p = mixer ? { duration: clip.duration, frames: [] } : a.payload;
     let rate = 1;
     const slow = node(bar, "button", "secondary");
     slow.textContent = "1×";
@@ -419,7 +504,8 @@ async function scene(host, a, bytes) {
     slider.max = p.duration;
     slider.step = "0.001";
     function update() {
-      rig.pose(poseAt(p.frames, pos));
+      if (mixer) mixer.setTime(pos);
+      else rig.pose(poseAt(p.frames, pos));
       slider.value = pos;
       time.textContent =
         pos.toFixed(2) +
@@ -461,12 +547,27 @@ async function scene(host, a, bytes) {
     controls.dispose();
     world.traverse((o) => {
       o.geometry?.dispose();
-      for (const m of [o.material].flat()) m?.dispose();
+      for (const m of [o.material].flat()) {
+        m?.map?.dispose();
+        m?.dispose();
+      }
     });
     light.shadow.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
   };
+}
+export async function modelViews(kind, bytes) {
+  const host = document.createElement("div");
+  const content = [
+    {
+      type: "text",
+      text: "Local Three.js render. Check silhouette, proportions, floating parts and material seams. Roblox lighting and collisions still need Studio verification.",
+    },
+  ];
+  const cleanup = await scene(host, { kind }, bytes, content);
+  cleanup();
+  return { content, isError: false };
 }
 export async function render(el, a, bytes) {
   const host = node(el, "div");

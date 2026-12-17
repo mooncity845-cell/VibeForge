@@ -237,6 +237,8 @@ impl Mesh {
 }
 #[path = "geometry.rs"]
 mod geometry;
+#[path = "surfaces.rs"]
+mod surfaces;
 fn list<'a>(a: &'a Value, k: &str, max: usize) -> Result<&'a Vec<Value>> {
     a[k].as_array()
         .filter(|v| !v.is_empty() && v.len() <= max)
@@ -401,7 +403,7 @@ fn mesh(a: &Value, terrain: bool) -> Result<(Vec<u8>, Value)> {
         }
         _ => return Err("Preset 3D inconnu".into()),
     }
-    scene.finish(preset)
+    scene.finish(preset, a, &[])
 }
 #[path = "compose.rs"]
 mod compose;
@@ -781,5 +783,65 @@ mod advanced {
             true
         )
         .is_err());
+    }
+}
+
+#[cfg(test)]
+mod production6 {
+    use super::*;
+    #[test]
+    fn moving_parts_have_local_pivots_and_png_views() {
+        let a = json!({"textured":true,"hinges":[{"pivot":[-1,0,0],"angle":90}],"parts":[{"shape":"box","material":"aluminium"},{"shape":"box","material":"wood","position":[0,1,0],"size":[2,2,0.12],"hinge":1}]});
+        let (glb, meta) = mesh(&a, false).unwrap();
+        let len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let doc: Value = serde_json::from_slice(&glb[20..20 + len]).unwrap();
+        assert_eq!(doc["animations"][0]["channels"][0]["target"]["node"], 1);
+        assert_eq!(doc["nodes"][1]["translation"][0], -1.);
+        assert_eq!(meta["textures"], 2);
+        for image in doc["images"].as_array().unwrap() {
+            let view = &doc["bufferViews"][image["bufferView"].as_u64().unwrap() as usize];
+            let offset = 28 + len + view["byteOffset"].as_u64().unwrap() as usize;
+            assert_eq!(&glb[offset + 1..offset + 4], b"PNG");
+        }
+        assert!(mesh(&json!({"parts":[{"shape":"box","hinge":3}]}), false).is_err());
+        assert!(mesh(&json!({"lobby":true,"width":6}), false).is_err());
+        let seed = json!({"terraces":6,"warp":0.2,"resolution":32});
+        assert_ne!(
+            mesh(&seed, true).unwrap().0,
+            mesh(&json!({"resolution":32}), true).unwrap().0
+        );
+        assert_eq!(mesh(&seed, true).unwrap().0, mesh(&seed, true).unwrap().0);
+    }
+    #[test]
+    fn layout_repairs_invalid_bounds_and_track_closes() {
+        let v=ui(&json!({"autoFit":true,"elements":[{"type":"button","text":"Launch mission","x":0.95,"w":0.2,"fontSize":88}]})).unwrap();
+        assert_eq!(v["adjustments"].as_array().unwrap().len(), 2);
+        assert!(v["elements"][0]["x"].as_f64().unwrap() < 0.81);
+        let clip=animation(&json!({"loop":true,"loopBlend":0.2,"tracks":[{"joint":"Head","keys":[{"time":0},{"time":1,"rotation":[70,0,0]}]}]})).unwrap();
+        let frames = clip["frames"].as_array().unwrap();
+        assert_eq!(
+            frames.first().unwrap()["poses"],
+            frames.last().unwrap()["poses"]
+        );
+        let mut fx = json!({"emitters":[{"curve":[{"time":0},{"time":0.5},{"time":1}]}]});
+        assert_eq!(
+            compose::effects(&fx).unwrap()["emitters"][0]["curve"][1]["time"],
+            0.5
+        );
+        fx["emitters"][0]["curve"][1]["time"] = json!(1);
+        assert!(compose::effects(&fx).is_err());
+    }
+    #[test]
+    fn rhythmic_and_fm_controls_change_audio() {
+        let mut fx = json!({"layers":[{"wave":"fm","frequency":320,"endFrequency":80}]});
+        let before = wav(&fx, false).unwrap().0;
+        fx["layers"][0]["fmRatio"] = json!(3);
+        fx["layers"][0]["pitchCurve"] = json!(2);
+        assert_ne!(before, wav(&fx, false).unwrap().0);
+        let mut music = json!({"duration":2,"notes":[{"start":0.49,"midi":64,"tremolo":0.7}]});
+        let before = wav(&music, true).unwrap().0;
+        music["grid"] = json!(2);
+        music["swing"] = json!(0.3);
+        assert_ne!(before, wav(&music, true).unwrap().0);
     }
 }

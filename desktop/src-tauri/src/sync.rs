@@ -92,6 +92,8 @@ struct Job {
 }
 #[derive(Default)]
 struct State {
+    local_job: Option<(Value, mpsc::Sender<Value>)>,
+    reviews: std::collections::BTreeMap<std::path::PathBuf, Value>,
     pending: Option<Pending>,
     stopped: bool,
     epoch: u64,
@@ -244,6 +246,35 @@ fn decide(state: &Mutex<State>, id: &str, allow: bool) -> Result<()> {
         .map_err(|_| "Demande expirée.".to_string())
 }
 fn confirmed(state: &Mutex<State>, name: &str, args: Value) -> Result<Value> {
+    if matches!(name, "check_luau" | "preview_model") {
+        let id = key();
+        let (tx, rx) = mpsc::channel();
+        {
+            let mut s = state.lock().unwrap();
+            if s.local_job.is_some() || s.stopped {
+                return Err("Analyse locale indisponible".into());
+            }
+            s.local_job = Some((json!({"id":id,"kind":name,"params":args}), tx));
+        }
+        let reply = rx.recv_timeout(Duration::from_secs(30));
+        let mut s = state.lock().unwrap();
+        if s.local_job.as_ref().is_some_and(|(v, _)| v["id"] == id) {
+            s.local_job = None
+        }
+        let response = reply.map_err(|_| "Analyse locale expirée")?;
+        if let Some(e) = response["error"].as_str() {
+            return Err(e.into());
+        }
+        return Ok(response);
+    }
+    if name == "review_checklist" {
+        let root = crate::engine::project(args["project"].as_str().ok_or("Projet requis")?)?;
+        let guard = state.lock().unwrap();
+        let r = guard.reviews.get(&root);
+        return Ok(
+            json!({"checks":r.and_then(|v|v.get("checks")),"previous":r.and_then(|v|v.get("reports"))}),
+        );
+    }
     if name == "studio_native" {
         let tool = args["tool"].as_str().ok_or("Outil absent")?;
         if tool != "discover" {
@@ -254,6 +285,32 @@ fn confirmed(state: &Mutex<State>, name: &str, args: Value) -> Result<Value> {
                 state,
                 json!({"action":"native","title":tool,"target":target,"args":args["arguments"]}),
             )?;
+        }
+        if tool == "playtest" {
+            let path = crate::engine::project(args["project"].as_str().ok_or("Projet requis")?)?;
+            let result = crate::setup::native(Some(args));
+            let mut st = state.lock().unwrap();
+            let board = st.reviews.entry(path).or_insert(json!({}));
+            let report = match &result {
+                Ok(r) => r["structuredContent"].clone(),
+                Err(e) => json!({"verdict":"INCONCLUSIVE","error":e}),
+            };
+            let reports = board
+                .as_object_mut()
+                .unwrap()
+                .entry("reports")
+                .or_insert(json!([]))
+                .as_array_mut()
+                .unwrap();
+            reports.insert(0, report);
+            reports.truncate(3);
+            board["images"] = json!(result
+                .as_ref()
+                .ok()
+                .and_then(|v| v["content"].as_array())
+                .map(|a| a.iter().skip(1).collect::<Vec<_>>())
+                .unwrap_or_default());
+            return result;
         }
         return crate::setup::native(Some(args));
     }
@@ -334,6 +391,50 @@ struct Running {
 #[derive(Default)]
 pub struct Bridge(Mutex<Option<Running>>);
 impl Bridge {
+    pub fn local_result(&self, response: Value) -> Result<Value> {
+        let guard = self.0.lock().unwrap();
+        let mut st = guard
+            .as_ref()
+            .ok_or("Serveur arrêté")?
+            .state
+            .lock()
+            .unwrap();
+        if st
+            .local_job
+            .as_ref()
+            .is_some_and(|(v, _)| v["id"] == response["id"])
+        {
+            let (_, tx) = st.local_job.take().unwrap();
+            let _ = tx.send(response["result"].clone());
+            return Ok(json!({}));
+        }
+        Err("Analyse expirée".into())
+    }
+    pub fn review(&self, project: &str, checks: Option<Value>) -> Result<Value> {
+        let path = crate::engine::project(project)?;
+        let guard = self.0.lock().unwrap();
+        let mut st = guard
+            .as_ref()
+            .ok_or("Active le serveur pour consulter les tests.")?
+            .state
+            .lock()
+            .unwrap();
+        let board = st.reviews.entry(path).or_insert(json!({}));
+        if let Some(items) = checks {
+            if !items.as_array().is_some_and(|a| {
+                a.len() <= 40
+                    && a.iter().all(|i| {
+                        i["text"].as_str().is_some_and(|s| s.chars().count() <= 240)
+                            && i["done"].is_boolean()
+                            && i.to_string().len() < 2000
+                    })
+            }) {
+                return Err("40 critères de 240 caractères au maximum".into());
+            }
+            board["checks"] = items;
+        }
+        Ok(board.clone())
+    }
     pub fn answer(&self, id: &str, allow: bool) -> Result<()> {
         let guard = self.0.lock().unwrap();
         let r = guard.as_ref().ok_or("Serveur arrêté.")?;
@@ -347,6 +448,9 @@ impl Bridge {
             .map(|r| {
                 let st = r.state.lock().unwrap();
                 let mut value = st.status();
+                if let Some((job, _)) = &st.local_job {
+                    value["analysis"] = job.clone()
+                }
                 if let Some(p) = &st.pending {
                     value["pending"] = json!({"id":p.id,"details":p.details})
                 }
@@ -364,6 +468,7 @@ impl Bridge {
                     let mut st = r.state.lock().unwrap();
                     st.clear();
                     st.stopped = true;
+                    st.local_job = None;
                     st.pending = None;
                 }
                 let _ = r.worker.join();

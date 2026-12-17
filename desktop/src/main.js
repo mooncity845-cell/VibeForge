@@ -1,4 +1,4 @@
-import { timelines } from "./versions.js";
+import { compile, timelines } from "./versions.js";
 import { voice } from "./voice.js";
 import { art, coverKey } from "./covers.js";
 import logoURL from "../src-tauri/icons/icon.png";
@@ -367,7 +367,9 @@ function confirmPending() {
     code = d.action === "studio" && d.title === "sync_script",
     reading = d.action === "read";
   const label = native
-    ? "Autoriser cet outil Studio ?"
+    ? d.title === "playtest"
+      ? "Autoriser ce scénario de test ?"
+      : "Autoriser cet outil Studio ?"
     : code
       ? "Synchroniser ce fichier ?"
       : studio
@@ -380,7 +382,7 @@ function confirmPending() {
     : studio
       ? `<details><summary>Voir les paramètres</summary><pre>${esc(JSON.stringify(d.args, null, 2))}</pre></details>`
       : `<p class="filePath">${esc(d.path)}</p>`;
-  approval.innerHTML = `<h2>${label}</h2><p>${studio ? "Scène" : "Compte"} · <b>${esc(d.target)}</b></p><strong dir="auto">${esc(d.title)}</strong>${d.bytes ? `<p>${esc(d.kind)} · ${(d.bytes / 1024).toFixed(1)} Ko</p>` : ""}${details}<p>${native ? "L’outil pourra modifier le jeu ou transmettre son résultat à l’agent. Les générations peuvent consommer ton quota." : code ? "Les scripts client et serveur pourront s’exécuter pendant la prochaine partie." : studio ? "Cette action modifiera la scène ouverte dans Studio." : reading ? "L’agent recevra les informations renvoyées par Roblox." : "Le fichier sera envoyé sur le compte indiqué. Les limites et la modération Roblox s’appliquent."}</p><div class="line"><button autofocus class="secondary" id="deny">Refuser</button><button class="primary" id="accept">${native ? "Autoriser" : reading ? "Lire" : studio ? "Modifier" : "Envoyer"} une fois</button></div>`;
+  approval.innerHTML = `<h2>${label}</h2><p>${studio ? "Scène" : "Compte"} · <b>${esc(d.target)}</b></p><strong dir="auto">${esc(d.title)}</strong>${d.bytes ? `<p>${esc(d.kind)} · ${(d.bytes / 1024).toFixed(1)} Ko</p>` : ""}${details}<p>${native ? (d.title === "playtest" ? "Ce test peut simuler les commandes indiquées. Il lit aussi la console. L’agent recevra les résultats et les captures demandées. Vérifie la scène et les étapes." : "L’outil pourra modifier le jeu ou transmettre son résultat à l’agent. Les générations peuvent consommer ton quota.") : code ? "Les scripts client et serveur pourront s’exécuter pendant la prochaine partie." : studio ? "Cette action modifiera la scène ouverte dans Studio." : reading ? "L’agent recevra les informations renvoyées par Roblox." : "Le fichier sera envoyé sur le compte indiqué. Les limites et la modération Roblox s’appliquent."}</p><div class="line"><button autofocus class="secondary" id="deny">Refuser</button><button class="primary" id="accept">${native ? "Autoriser" : reading ? "Lire" : studio ? "Modifier" : "Envoyer"} une fois</button></div>`;
   const answer = async (allow) => {
     if (requestId !== p.id) return;
     answered = p.id;
@@ -1022,7 +1024,12 @@ function search() {
 }
 async function go(next) {
   if (!project && next === "agents") next = "home";
-  if (!project && ["versions","assets"].includes(next) && !(await choose(true))) return;
+  if (
+    !project &&
+    ["versions", "assets"].includes(next) &&
+    !(await choose(true))
+  )
+    return;
   dispose();
   dispose = () => {};
   generation++;
@@ -1046,7 +1053,46 @@ async function go(next) {
 let studioOpen = null,
   checking = false,
   reportPending = false;
+let localTask = "";
+async function localAnalysis(job) {
+  if (!job || localTask === job.id) return;
+  localTask = job.id;
+  let result;
+  const p = job.params;
+  try {
+    if (!project || keyOf(p.project) !== keyOf(project))
+      throw Error("Ouvre le projet concerné pour le vérifier.");
+    if (job.kind === "check_luau") {
+      try {
+        await compile(p.source, "VibeForge");
+        result = { compiled: true, executed: false };
+      } catch (e) {
+        result = {
+          compiled: false,
+          executed: false,
+          diagnostic: String(e?.message || e).slice(0, 2000),
+        };
+      }
+    } else if (job.kind === "preview_model") {
+      const { modelViews } = await import("./preview.js");
+      const bytes = new Uint8Array(
+        await invoke("read_asset", { project, id: p.id }),
+      );
+      result = await modelViews(p.kind, bytes);
+    } else throw Error("Analyse inconnue");
+  } catch (e) {
+    result = { error: String(e?.message || e) };
+  }
+  try {
+    await invoke("studio", {
+      action: "local_result",
+      project: p.project,
+      options: { id: job.id, result },
+    });
+  } catch {}
+}
 function updateStatus() {
+  localAnalysis(connected.analysis);
   showState();
   confirmPending();
   const live = connected.connected,

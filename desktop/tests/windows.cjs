@@ -54,13 +54,41 @@ try {
     .split(/\r?\n/)
     .map((x) => JSON.parse(x).result);
   assert.equal(replies.length, requests.length);
-  assert.equal(replies[1].tools.length, 22);
+  assert.equal(replies[1].tools.length, 29);
   for (const reply of replies.slice(2, -1)) {
     assert.equal(reply.isError, false, reply.content[0].text);
     const item = JSON.parse(reply.content[0].text);
     assert.equal(fs.statSync(path.join(dir, item.path)).size, item.bytes);
   }
   assert.equal(JSON.parse(replies.at(-1).content[0].text).length, 7);
+  const checks = [
+    ["initialize", { protocolVersion: "2025-11-25" }],
+    ["resources/list", {}],
+    ["prompts/list", {}],
+    ["resources/read", { uri: "vibeforge://expert/construction" }],
+    ["prompts/get", { name: "economy", arguments: { goal: "Check prices" } }],
+    ["tools/call", { name: "simulate_economy", arguments: { cost: 5 } }],
+    ["tools/call", { name: "studio_playtest", arguments: { replay: true } }],
+    ["tools/call", { name: "audit_project", arguments: {} }],
+  ];
+  const checked = execute(
+    ["--mcp", dir],
+    checks
+      .map(([method, params], id) =>
+        JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+      )
+      .join("\n") + "\n",
+  )
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => JSON.parse(line).result);
+  assert.equal(checked[1].resources.length, 5);
+  assert.equal(checked[2].prompts.length, 5);
+  assert.ok(JSON.parse(checked[3].contents[0].text).checks.length >= 3);
+  assert.ok(checked[4].messages[0].content.text.includes("Check prices"));
+  assert.equal(JSON.parse(checked[5].content[0].text).cohorts[0].blocked, 512);
+  assert.equal(checked[6].isError, true);
+  assert.equal(JSON.parse(checked[7].content[0].text).scripts, 0);
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }

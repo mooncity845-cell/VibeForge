@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod cloud;
 mod engine;
+mod expertise;
 mod history;
+mod lab;
 mod mcp;
 mod profile;
 mod setup;
@@ -104,7 +106,11 @@ async fn studio(
 ) -> VfResult<Value> {
     let bridge = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if action == "insert_asset" {
+        if action == "local_result" {
+            bridge.local_result(options)
+        } else if action == "review" {
+            bridge.review(&project, options.get("checks").cloned())
+        } else if action == "insert_asset" {
             let (name, payload) =
                 mcp::insert_data(&project, options["id"].as_str().ok_or("ID requis")?)?;
             bridge.send(name, payload)

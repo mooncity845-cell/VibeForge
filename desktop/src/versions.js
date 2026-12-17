@@ -1,4 +1,5 @@
 import { basename, escapeText as esc } from "./catalog.js";
+import { mergeDialog, reviewDialog } from "./review.js";
 export async function compile(source, name) {
   const { LuauState } = await import("luau-web");
   const state = await LuauState.createAsync();
@@ -70,21 +71,68 @@ export function timelines({
     try {
       const list = await run(p, "list");
       if (!el.isConnected) return;
+      const merge = $("#mergeVersions");
+      if (merge) {
+        merge.hidden = list.length < 3;
+        merge.onclick = () =>
+          mergeDialog(list, {
+            show,
+            open,
+            notice,
+            run: (options) => run(p, "merge", options),
+          });
+      }
       el.innerHTML = list.length
         ? list
             .map(
               (v, i) =>
-                `<div class="revision"><div><b>${esc(v.author)}</b> · ${esc(new Date(v.time).toLocaleString("fr-FR"))}<small>${v.count} fichiers · ${esc(v.id.slice(0, 8))}</small></div><button class="secondary" data-compare="${i}">Comparer</button><button class="secondary" data-restore="${i}">Restaurer une copie</button></div>`,
+                `<div class="revision"><div><b>${esc(v.author)}</b> · ${esc(new Date(v.time).toLocaleString("fr-FR"))}<small>${v.count} fichiers · ${esc(v.id.slice(0, 8))}</small></div><button class="secondary" data-discuss="${i}">Notes</button><button class="secondary" data-compare="${i}">Comparer</button><button class="secondary" data-restore="${i}">Restaurer une copie</button></div>`,
             )
             .join("")
         : "<p>Les versions que tu enregistres apparaîtront ici.</p>";
       el.onclick = async (e) => {
         const b = e.target.closest("button");
         if (!b) return;
-        const i = b.dataset.compare ?? b.dataset.restore;
+        const i = b.dataset.discuss ?? b.dataset.compare ?? b.dataset.restore;
         if (i === undefined) return;
         const id = list[i].id;
         try {
+          if (b.dataset.discuss !== undefined) {
+            const entries = await run(p, "comments", { id });
+            if (!el.isConnected) return;
+            show(
+              "Notes · " + id.slice(0, 8),
+              `<form id="addNote" class="speech"><p>${read(p).vault ? "Chaque note est visible par les membres du dossier partagé. Les noms sont déclaratifs." : "Ces notes restent dans ton historique local."}</p><label>Ajouter une note<textarea required maxlength="1200" name="text" placeholder="Ce qui a changé ou reste à vérifier"></textarea></label><button class="primary">${read(p).vault ? "Partager avec l’équipe" : "Enregistrer"}</button></form><section id="notesList"></section>`,
+            );
+            const notes = $("#notesList");
+            const render = (items) =>
+              (notes.innerHTML = items
+                .map(
+                  (v) =>
+                    `<article class="runReport"><b>${esc(v.author)}</b> · ${esc(new Date(v.time).toLocaleString("fr-FR"))}<p class="vfDiff">${esc(v.text)}</p></article>`,
+                )
+                .join(""));
+            render(entries);
+            $("#addNote").onsubmit = async (ev) => {
+              ev.preventDefault();
+              const form = ev.target;
+              const submit = form.querySelector("button");
+              submit.disabled = true;
+              try {
+                const items = await run(p, "comment", {
+                  id,
+                  text: form.elements.text.value,
+                });
+                render(items);
+                form.reset();
+              } catch (e) {
+                notice(e);
+              } finally {
+                submit.disabled = false;
+              }
+            };
+            return;
+          }
           if (b.dataset.compare !== undefined) {
             const changes = await run(p, "diff", { id });
             show(
@@ -204,7 +252,15 @@ export function timelines({
  <div class="vaulthead"><h1>Versions</h1><span class="space"></span><button class="secondary" id="reloadVault" title="Actualiser">${icon("RefreshCw")}</button><button class="primary" id="saveNow">${icon("Plus")} Enregistrer</button></div>
  <div class="vaultrow"><div><b>${opts.vault ? "Dossier partagé" : "Sur cet ordinateur"}</b><p>${esc(opts.vault || "Les sauvegardes restent hors de ton projet.")}</p><small id="backupNote"></small></div><button class="secondary" id="collab">${icon("Users")} Sauvegarde et équipe</button></div>
  <div class="vaultrow"><div><b>Code vers Studio</b><p>Fichiers Lua et Luau · validation avant chaque envoi</p><small id="watchNote"></small></div><button id="watchCode" class="secondary"></button></div>
- <h3>Historique ${opts.auto ? "· sauvegarde automatique" : ""}</h3><div id="revisionList"></div></section>`;
+ <div class="vaulthead"><h3>Historique ${opts.auto ? "· sauvegarde automatique" : ""}</h3><span class="space"></span><button class="secondary" id="reviewTests">Tests Studio</button><button class="secondary" id="mergeVersions" hidden>Fusionner</button></div><div id="revisionList"></div></section>`;
+    $("#reviewTests").onclick = () =>
+      reviewDialog({
+        show,
+        notice,
+        modal,
+        request: (options) =>
+          invoke("studio", { action: "review", project: p, options }),
+      }).catch(notice);
     const b = $("#watchCode");
     const update = () => {
       b.textContent =

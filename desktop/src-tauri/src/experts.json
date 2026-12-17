@@ -1,0 +1,67 @@
+{
+  "game_design": {
+    "title": "Game design et expérience joueur",
+    "workflow": [
+      "Décrire une action observable en 30 secondes, son retour visuel et sonore, un choix et sa conséquence. Définir les conditions de succès et de reprise après échec.",
+      "Construire une boucle jouable de bout en bout avant d’étendre le monde. Découpler tutoriel et partie. Prévoir arrivée tardive, abandon et joueurs simultanés.",
+      "Tester les états initial, en cours, gagné, perdu et relancé sur clavier et tactile. Mesurer délai jusqu’à la première action, lisibilité et durée sans contrôle."
+    ],
+    "checks": [
+      "Le joueur comprend la première action sans instruction externe.",
+      "Après deux relances, aucune récompense, connexion ou interface dupliquée.",
+      "Un joueur qui rejoint en cours de partie voit le même objectif que le serveur."
+    ]
+  },
+  "programming": {
+    "title": "Programmation Luau",
+    "workflow": [
+      "Cartographier les scripts appelants et propriétaires d’état. Choisir une source de vérité serveur. Isoler les règles en fonctions testables avec types stricts.",
+      "Valider côté serveur identité, types, bornes, distance, état et fréquence avant mutation. Utiliser des transactions idempotentes pour achats et récompenses. Ne jamais faire confiance au prix envoyé par un client.",
+      "Appeler audit_project, reproduire le défaut sur un exemple minimal, lire la pile, corriger la cause et rejouer le même scénario. Libérer signaux, tâches et objets temporaires quand le joueur part."
+    ],
+    "checks": [
+      "Tester requête invalide, doublon, reconnexion et deux clients en parallèle.",
+      "Aucune erreur nouvelle dans la console client et serveur. Comparer à l’état avant le test.",
+      "En cas de lecture de sauvegarde impossible, ne jamais écraser les données existantes par défaut."
+    ]
+  },
+  "economy": {
+    "title": "Économie de progression",
+    "workflow": [
+      "Énumérer chaque source, dépense et plafond dans une unité unique. Séparer récompenses fixes, aléatoires et achats. Partir d’une partie gratuite.",
+      "Avec simulate_economy, tester coûts et revenus à faible, moyen et fort taux de réussite. Comparer temps du premier achat, solde médian et proportion bloquée avant de modifier un seul paramètre.",
+      "Mettre les règles côté serveur, borner les variations et enregistrer chaque transaction une seule fois. Prévoir reprise après interruption."
+    ],
+    "checks": [
+      "Un nouveau joueur peut progresser sans payer ni recevoir de cadeau.",
+      "Les soldes restent positifs ou nuls. Aucun gain dupliqué après relance.",
+      "Justifier les hypothèses du simulateur et les distinguer de données de joueurs."
+    ]
+  },
+  "construction": {
+    "title": "Construction et direction artistique",
+    "workflow": [
+      "Définir gabarit d’avatar, échelle mètres et studs, dimensions, entrées et itinéraires. Bloquer les volumes et tester les circulations avant les détails.",
+      "Décomposer silhouette, structure, panneaux, reliefs, raccords, quincaillerie et usure. Utiliser modules réutilisables, axes de rotation locaux, épaisseur réelle et matériaux cohérents. Préférer des pièces personnalisées aux modèles génériques.",
+      "Vérifier collisions, pivots, UV, normales, intersections, budget de triangles et distances de visibilité. Tester à hauteur de joueur puis en vue latérale, arrière et aérienne. Corriger le défaut le plus visible, reprendre les mêmes vues."
+    ],
+    "checks": [
+      "L’avatar franchit les accès sans saut involontaire et la caméra ne traverse pas les murs.",
+      "Aucune flottabilité accidentelle, surface scintillante, texture manquante ou ouverture obstruée.",
+      "Le rendu de près confirme les proportions et la silhouette reste lisible de loin."
+    ]
+  },
+  "monetization": {
+    "title": "Monétisation responsable",
+    "workflow": [
+      "Séparer progression gratuite, avantages durables et produits consommables. Décrire précisément prix affiché, durée et conditions. Récupérer le prix actuel auprès de Roblox.",
+      "Aucun achat réel en test. Utiliser des doubles locaux pour simuler succès, annulation et reçus répétés. Attribution exclusivement sur preuve serveur avec journal idempotent et reprise après erreur.",
+      "Préférer des options cosmétiques facultatives. Éviter pression, fausse rareté, choix trompeurs et blocage de la progression gratuite. Demander validation humaine avant publication."
+    ],
+    "checks": [
+      "L’annulation laisse le solde intact et permet de continuer.",
+      "Un même reçu répété ne livre qu’une fois, même après reconnexion.",
+      "Les prix, contenus et restrictions sont compréhensibles avant toute confirmation."
+    ]
+  }
+}

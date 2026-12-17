@@ -196,8 +196,12 @@ pub fn launch(
             cmd.arg(format!("mcp_servers.vibeforge.command={}", q(&mcp)));
             cmd.arg("-c");
             cmd.arg(format!("mcp_servers.vibeforge.args={}", json!(args)));
+            cmd.arg("-c");
+            cmd.arg("mcp_servers.vibeforge.tool_timeout_sec=210");
         }
         "claude" => {
+            cmd.arg("--append-system-prompt");
+            cmd.arg("For Roblox projects, follow the VibeForge MCP instructions. Check review_checklist, consult_expert and use studio_playtest for verification. Respect all approval decisions.");
             cmd.arg("--mcp-config");
             cmd.arg(json!({"mcpServers":{"vibeforge":{"command":mcp,"args":args}}}).to_string());
         }

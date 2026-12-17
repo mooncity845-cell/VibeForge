@@ -235,6 +235,9 @@ fn list(dir: &Path) -> Result<Vec<(String, Revision)>> {
 }
 fn restore(dir: &Path, id: &str, parent: &Path) -> Result<Value> {
     let ver = get(dir, id)?;
+    materialize(dir, id, parent, ver.files)
+}
+fn materialize(dir: &Path, id: &str, parent: &Path, files: Files) -> Result<Value> {
     let name = format!(
         "Version-{}-{}",
         &id[..8],
@@ -244,7 +247,7 @@ fn restore(dir: &Path, id: &str, parent: &Path) -> Result<Value> {
     let mut total = 0;
     fs::create_dir(&dest).map_err(|e| e.to_string())?;
     let result = (|| -> Result<()> {
-        for (rel, key) in ver.files {
+        for (rel, key) in files {
             let bytes = read(&dir.join(&key), MAX)?;
             total += bytes.len() as u64;
             if hash(&bytes) != key || total > TOTAL {
@@ -266,6 +269,158 @@ fn restore(dir: &Path, id: &str, parent: &Path) -> Result<Value> {
         return Err(e);
     }
     Ok(json!({"name":name}))
+}
+fn merge(root: &Path, dir: &Path, opts: &Value) -> Result<Value> {
+    let pick = |k: &str| get(dir, opts[k].as_str().ok_or("Choisis les trois versions")?);
+    let (base, left, right) = (
+        pick("base")?.files,
+        pick("left")?.files,
+        pick("right")?.files,
+    );
+    let keys: std::collections::BTreeSet<_> =
+        base.keys().chain(left.keys()).chain(right.keys()).collect();
+    if keys.len() > 4000 {
+        return Err("Ensemble de versions trop grand".into());
+    }
+    let mut files = Files::new();
+    let mut conflicts = vec![];
+    let mut changes = vec![];
+    for path in keys {
+        let (b, l, r) = (base.get(path), left.get(path), right.get(path));
+        if l == r && b == l {
+            if let Some(h) = l {
+                files.insert(path.clone(), h.clone());
+            }
+            continue;
+        }
+        let chosen = if l == r || r == b {
+            l
+        } else if l == b {
+            r
+        } else {
+            match opts["choices"].get(path).and_then(|v| v.as_str()) {
+                Some("left") => l,
+                Some("right") => r,
+                _ => {
+                    let preview = |h: Option<&String>| -> Result<String> {
+                        let Some(key) = h else {
+                            return Ok("Supprimé".into());
+                        };
+                        if conflicts.len() < 20
+                            && (path.ends_with(".lua") || path.ends_with(".luau"))
+                            && regular(&dir.join(key))?.len() <= 100000
+                        {
+                            let bytes = read(&dir.join(key), 100000)?;
+                            if hash(&bytes) != *key {
+                                return Err("Script altéré".into());
+                            }
+                            let src = String::from_utf8_lossy(&bytes);
+                            let mut excerpt = src.chars().take(2400).collect::<String>();
+                            if src.len() > excerpt.len() {
+                                excerpt.push_str("… [extrait]")
+                            }
+                            return Ok(excerpt);
+                        }
+                        Ok(format!("Fichier · {}", &key[..12]))
+                    };
+                    let pair = json!({"path":path,"left":preview(l)?,"right":preview(r)?});
+                    conflicts.push(pair);
+                    continue;
+                }
+            }
+        };
+        if let Some(h) = chosen {
+            files.insert(path.clone(), h.clone());
+        }
+        let source = if l == r {
+            "A + B"
+        } else if chosen == l {
+            "A"
+        } else {
+            "B"
+        };
+        changes.push(format!(
+            "{source} · {} {path}",
+            if chosen.is_none() {
+                "−"
+            } else if b.is_none() {
+                "+"
+            } else {
+                "~"
+            }
+        ));
+    }
+    if let Some(dest) = opts.get("parent") {
+        if !conflicts.is_empty() {
+            return Err("Choisis une version pour chaque conflit".into());
+        }
+        let parent = project(dest.as_str().ok_or("Dossier requis")?)?;
+        if parent.starts_with(root) || parent.starts_with(dir) {
+            return Err("Choisis un dossier hors du projet et de l’historique".into());
+        }
+        let id = hash(&serde_json::to_vec(&files).map_err(|e| e.to_string())?);
+        return materialize(dir, &id, &parent, files);
+    }
+    Ok(json!({"changes":changes,"conflicts":conflicts}))
+}
+fn comments(dir: &Path, id: &str, opts: &Value) -> Result<Value> {
+    get(dir, id)?;
+    let folder = dir.join(format!("{id}.discussion"));
+    if opts["op"] == "comment" {
+        let text = opts["text"].as_str().unwrap_or("").trim();
+        if text.is_empty() || text.chars().count() > 1200 {
+            return Err("Message de 1 à 1 200 caractères requis".into());
+        }
+        let author = opts["author"]
+            .as_str()
+            .unwrap_or("Moi")
+            .trim()
+            .chars()
+            .take(40)
+            .collect::<String>();
+        let time = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let data =
+            serde_json::to_vec(&json!({"author":author,"text":text,"time":time,"revision":id}))
+                .map_err(|e| e.to_string())?;
+        if !folder.exists() {
+            fs::create_dir(&folder).map_err(|e| e.to_string())?
+        }
+        regular(&folder)?;
+        store(&folder, &hash(&data), &data)?;
+    }
+    if !folder.exists() {
+        return Ok(json!([]));
+    }
+    regular(&folder)?;
+    let mut items = vec![];
+    for file in fs::read_dir(folder).map_err(|e| e.to_string())?.flatten() {
+        let key = file.file_name().to_string_lossy().to_string();
+        if !valid_id(&key) {
+            continue;
+        }
+        let Ok(data) = read(&file.path(), 12000) else {
+            continue;
+        };
+        if hash(&data) != key {
+            continue;
+        }
+        let Ok(value) = serde_json::from_slice::<Value>(&data) else {
+            continue;
+        };
+        if value["revision"] == id
+            && value["time"].is_u64()
+            && value["text"].is_string()
+            && value["author"].is_string()
+        {
+            items.push(value);
+        }
+    }
+    items.sort_by_key(|v| std::cmp::Reverse(v["time"].as_u64().unwrap()));
+    items.truncate(100);
+    Ok(json!(items))
 }
 pub fn run(root: &str, opts: Value) -> Result<Value> {
     let root = project(root)?;
@@ -304,6 +459,8 @@ pub fn run(root: &str, opts: Value) -> Result<Value> {
     regular(&dir)?;
     let id = opts["id"].as_str().unwrap_or("");
     match op{
+ "comments"|"comment"=>comments(&dir,id,&opts),
+ "merge"=>merge(&root,&dir,&opts),
  "save"=>snapshot(&root,&dir,opts["author"].as_str().unwrap_or("Moi")),
  "list"=>Ok(Value::Array(list(&dir)?.iter().take(100).map(|(id,r)|json!({"id":id,"time":r.time,"author":r.author,"count":r.files.len()})).collect())),
  "restore"=>{let parent=project(opts["parent"].as_str().ok_or("Dossier requis")?)?;if parent.starts_with(&root)||parent.starts_with(&dir){return Err("Choisis un dossier hors du projet et de l’historique".into())}restore(&dir,id,&parent)},
@@ -318,6 +475,39 @@ pub fn run(root: &str, opts: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn three_way_with_removal_and_conflict() {
+        let p = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let root = p.join("work");
+        fs::create_dir_all(&root).unwrap();
+        let api = |mut o: Value| {
+            o["vault"] = json!(p);
+            run(root.to_str().unwrap(), o)
+        };
+        let save = || api(json!({"op":"save"})).unwrap()["id"].clone();
+        let path = root.join("game.lua");
+        let obsolete = root.join("old.lua");
+        fs::write(&path, "original").unwrap();
+        fs::write(&obsolete, "old").unwrap();
+        let b = save();
+        fs::write(&path, "client").unwrap();
+        fs::remove_file(&obsolete).unwrap();
+        let l = save();
+        fs::write(&path, "server").unwrap();
+        fs::write(&obsolete, "old").unwrap();
+        fs::write(root.join("new.lua"), "new").unwrap();
+        let r = save();
+        let mut args = json!({"op":"merge","base":b,"left":l,"right":r});
+        assert_eq!(api(args.clone()).unwrap()["conflicts"][0]["left"], "client");
+        args["parent"] = json!(p);
+        assert!(api(args.clone()).is_err());
+        args["choices"] = json!({"game.lua":"left"});
+        let copy = p.join(api(args).unwrap()["name"].as_str().unwrap());
+        assert_eq!(fs::read_to_string(copy.join("game.lua")).unwrap(), "client");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "server");
+        assert!(!copy.join("old.lua").exists() && copy.join("new.lua").exists());
+        fs::remove_dir_all(p).unwrap()
+    }
     #[test]
     fn shared_versions_are_immutable() {
         let p = std::env::temp_dir().join(Uuid::new_v4().to_string());
@@ -335,6 +525,16 @@ mod tests {
         let s = api(&a, json!({"op":"save","author":"Ana"})).unwrap();
         let id = &s["id"];
         assert_eq!(s["count"], 1);
+        assert!(api(&a, json!({"op":"comment","id":id,"text":" "})).is_err());
+        api(
+            &a,
+            json!({"op":"comment","id":id,"author":"Ana","text":"Revoir la porte"}),
+        )
+        .unwrap();
+        assert_eq!(
+            api(&b, json!({"op":"comments","id":id})).unwrap()[0]["text"],
+            "Revoir la porte"
+        );
         assert_eq!(
             api(&a, json!({"op":"save","author":"Ana"})).unwrap()["unchanged"],
             true

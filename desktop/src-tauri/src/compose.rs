@@ -1,6 +1,8 @@
 use super::*;
 pub(super) fn layout(a: &Value, w: f32, h: f32) -> Result<Value> {
     let mut out = vec![];
+    let mut adjustments = vec![];
+    let auto = a["autoFit"] == true;
     for e in list(a, "elements", 64)? {
         let kind = s(e, "type", "");
         if !["frame", "label", "bar", "button"].contains(&kind) {
@@ -13,10 +15,34 @@ pub(super) fn layout(a: &Value, w: f32, h: f32) -> Result<Value> {
         {
             return Err("Couleur #RRGGBB requise".into());
         }
-        let x = n(e, "x", 0., 0., 1.)?;
-        let y = n(e, "y", 0., 0., 1.)?;
+        let mut x = n(e, "x", 0., 0., 1.)?;
+        let mut y = n(e, "y", 0., 0., 1.)?;
         let width = n(e, "w", 0.2, 0.001, 1.)?;
         let height = n(e, "h", 0.1, 0.001, 1.)?;
+        let mut font = n(e, "fontSize", 18., 8., 90.)?;
+        let name = clean_name(e, &format!("Item_{}", out.len() + 1));
+        if auto {
+            if x + width > 1. || y + height > 1. {
+                x = x.min(1. - width);
+                y = y.min(1. - height);
+                adjustments.push(json!({"name":name,"position":[x,y]}));
+            }
+            if matches!(kind, "label" | "button") {
+                let text = s(e, "text", "").chars().take(120).count().max(1) as f32;
+                let original = font;
+                let fits = |px: f32| {
+                    let rows = (text / (w * width / (px * 0.59)).floor().max(1.)).ceil();
+                    rows * px * 1.2 <= height * h
+                };
+                while font > 8. && !fits(font) {
+                    font = (font - 1.).max(8.)
+                }
+                if font != original || !fits(font) {
+                    adjustments
+                        .push(json!({"name":name,"fontSize":font,"verifyWrapping":!fits(font)}))
+                }
+            }
+        }
         if x + width > 1.00001 || y + height > 1.00001 {
             return Err("Un élément dépasse de l’écran".into());
         }
@@ -24,7 +50,6 @@ pub(super) fn layout(a: &Value, w: f32, h: f32) -> Result<Value> {
         if !matches!(align, "left" | "center" | "right") {
             return Err("Alignement invalide".into());
         }
-        let name = clean_name(e, &format!("Item_{}", out.len() + 1));
         if out.iter().any(|o: &Value| o["name"] == name) {
             return Err("Nom de calque en double".into());
         }
@@ -32,7 +57,7 @@ pub(super) fn layout(a: &Value, w: f32, h: f32) -> Result<Value> {
         if !toggle.is_empty() && (kind != "button" || toggle == name) {
             return Err("Seul un bouton peut cibler un autre calque".into());
         }
-        out.push(json!({"toggle":toggle,"hidden":e["hidden"]==true,"name":name,"type":kind,"align":align,"rotation":n(e,"rotation",0.,-180.,180.)?,"color":color,"x":x,"y":y,"w":width,"h":height,"fontSize":n(e,"fontSize",18.,8.,90.)?,"radius":n(e,"radius",0.,0.,100.)?,"text":s(e,"text","").chars().take(120).collect::<String>(),"value":n(e,"value",1.,0.,1.)?}))
+        out.push(json!({"toggle":toggle,"hidden":e["hidden"]==true,"name":name,"type":kind,"align":align,"rotation":n(e,"rotation",0.,-180.,180.)?,"color":color,"x":x,"y":y,"w":width,"h":height,"fontSize":font,"autoFit":auto,"outline":n(e,"outline",0.,0.,8.)?,"gradient":if e.get("gradient").is_some(){Some(rgb(e,"gradient",[1.;3])?)}else{None},"radius":n(e,"radius",0.,0.,100.)?,"text":s(e,"text","").chars().take(120).collect::<String>(),"value":n(e,"value",1.,0.,1.)?}))
     }
     for el in &out {
         if el["toggle"] != "" && !out.iter().any(|x| x["name"] == el["toggle"]) {
@@ -40,7 +65,7 @@ pub(super) fn layout(a: &Value, w: f32, h: f32) -> Result<Value> {
         }
     }
     Ok(
-        json!({"version":2,"name":clean_name(a,"Interface"),"width":w,"height":h,"elements":out,"preset":"custom"}),
+        json!({"version":2,"adjustments":adjustments,"name":clean_name(a,"Interface"),"width":w,"height":h,"elements":out,"preset":"custom"}),
     )
 }
 type Key = (f32, V, V);
@@ -190,6 +215,19 @@ pub(super) fn animate(a: &Value, rig: &str, duration: f32) -> Result<Value> {
             return Err("Trop de temps et marqueurs".into());
         }
     }
+    let blend = n(a, "loopBlend", 0., 0., 0.5)?;
+    if blend > 0. && a["loop"] != true {
+        return Err("Active loop pour raccorder les poses".into());
+    }
+    if blend > 0. {
+        for j in 0..6 {
+            let t = duration * (1. - blend + blend * j as f32 / 6.);
+            if times.len() < 50 && !times.iter().any(|v| (*v - t).abs() < 0.0001) {
+                times.push(t)
+            }
+        }
+        times.sort_by(f32::total_cmp);
+    }
     let mut frames = vec![];
     for t in times {
         let mut poses = vec![json!({"name":"HumanoidRootPart","rotation":[0,0,0]})];
@@ -207,10 +245,21 @@ pub(super) fn animate(a: &Value, rig: &str, duration: f32) -> Result<Value> {
             } else {
                 name
             };
-            let (r, p) = curves
+            let (mut r, mut p) = curves
                 .get(source)
                 .map(|keys| sample(keys, t, easing))
                 .unwrap_or(([0.; 3], [0.; 3]));
+            if blend > 0. && t >= duration * (1. - blend) {
+                let f = ((t / duration - 1. + blend) / blend).clamp(0., 1.);
+                let f = f * f * (3. - 2. * f);
+                if let Some(keys) = curves.get(source) {
+                    let (r0, p0) = sample(keys, 0., easing);
+                    for k in 0..3 {
+                        r[k] += ((r0[k] - r[k] + 180.).rem_euclid(360.) - 180.) * f;
+                        p[k] += (p0[k] - p[k]) * f;
+                    }
+                }
+            }
             poses.push(json!({"name":name,"parent":parent,"rotation":r,"position":p}))
         }
         let events: Vec<_> = markers.iter().filter(|m| m.0 == t).map(|m| &m.1).collect();
@@ -227,6 +276,22 @@ pub(super) fn effects(a: &Value) -> Result<Value> {
         let mut obj = vfx(src)?;
         let end = rgb(src, "endColor", rgb(src, "color", [0.46, 0.9, 0.72])?)?;
         obj["endColor"] = json!(end);
+        if src.get("curve").is_some() {
+            let mut knots = vec![];
+            let mut prev = -1.;
+            for key in list(src, "curve", 10)? {
+                let time = n(key, "time", 0., 0., 1.)?;
+                if time <= prev || (knots.is_empty() && time != 0.) {
+                    return Err("Courbe VFX attendue de 0 à 1 en ordre croissant".into());
+                }
+                knots.push(json!({"time":time,"size":n(key,"size",0.5,0.,20.)?,"opacity":n(key,"opacity",1.,0.,1.)?,"color":rgb(key,"color",end)?}));
+                prev = time;
+            }
+            if prev != 1. {
+                return Err("Clé finale VFX requise à 1".into());
+            }
+            obj["curve"] = json!(knots);
+        }
         for (k, def, min, max) in [
             ("size", 0.45, 0.01, 20.),
             ("endSize", 0.05, 0., 20.),
@@ -273,15 +338,38 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
     let mut right = vec![0f32; count];
     let mut budget = 0;
     let mut seed = 124u32;
+    let swing = if music {
+        n(a, "swing", 0., 0., 0.45)?
+    } else {
+        0.
+    };
+    let quantize = if music {
+        whole(a, "grid", 0, 0, 16)?
+    } else {
+        0
+    };
     for v in voices {
-        let start = n(v, "start", 0., 0., dur / scale)? * scale;
-        let len = n(
+        let mut beat = n(v, "start", 0., 0., dur / scale)?;
+        if quantize > 0 {
+            let grid = quantize as f32;
+            beat = (beat * grid).round() / grid
+        }
+        let shift = if (beat.fract() - 0.5).abs() < 0.001 {
+            swing * 0.5 * scale
+        } else {
+            0.
+        };
+        let start = beat * scale + shift;
+        let mut len = n(
             v,
             "length",
             if music { 0.5 } else { dur - start },
             0.001,
             72.,
         )? * scale;
+        if shift > 0. && start + len - shift <= dur + 0.0001 {
+            len = len.min(dur - start)
+        }
         if start >= dur || start + len > dur + 0.0001 {
             return Err("Une voix dépasse la durée du fichier".into());
         }
@@ -300,6 +388,12 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
         let wave = s(v, "wave", "sine");
         let cents = n(v, "vibrato", 0., 0., 120.)?;
         let rate = n(v, "vibratoHz", 5., 0.1, 20.)?;
+        let sustain = n(v, "sustain", 0., 0., 1.)?;
+        let modulation = n(v, "tremolo", 0., 0., 1.)?;
+        let pulse = n(v, "tremoloHz", 5., 0.1, 50.)?;
+        let ratio = n(v, "fmRatio", 2.01, 0.1, 8.)?;
+        let index = n(v, "fmIndex", 3., 0., 12.)?;
+        let curve = n(v, "pitchCurve", 1., 0.1, 6.)?;
         let mut phase = 0f32;
         let mut string = vec![0f32; ((sr as f32 / hz).round() as usize).max(2)];
         if wave == "pluck" {
@@ -327,7 +421,7 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
             } else {
                 1.
             };
-            phase = (phase + pitch * (hz + (end - hz) * t / len) / sr as f32).fract();
+            phase = (phase + pitch * (hz + (end - hz) * (t / len).powf(curve)) / sr as f32).fract();
             let sine = (phase * std::f32::consts::TAU).sin();
             let y = match wave {
                 "sine" => sine,
@@ -351,7 +445,7 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
                 }
                 "fm" => {
                     let p = phase * std::f32::consts::TAU;
-                    (p + 3. * (-4. * t).exp() * (p * 2.01).sin()).sin()
+                    (p + index * (-4. * t).exp() * (p * ratio).sin()).sin()
                 }
                 "noise" => {
                     seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -363,7 +457,8 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
                 * y
                 * (t / attack).min(1.)
                 * ((len - t) / release).min(1.)
-                * (-decay * t).exp();
+                * (sustain + (1. - sustain) * (-decay * t).exp())
+                * (1. - modulation * 0.5 * (1. - (std::f32::consts::TAU * pulse * t).cos()));
             *sample += if stereo { mono * lvol } else { mono };
             if stereo {
                 right[base + i] += mono * rvol
@@ -408,6 +503,15 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
     process(&mut left, 0);
     if stereo {
         process(&mut right, 73)
+    }
+    let width = n(a, "width", 1., 0., 2.)?;
+    if stereo && width != 1. {
+        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+            let mid = (*l + *r) * 0.5;
+            let side = (*l - *r) * 0.5 * width;
+            *l = mid + side;
+            *r = mid - side;
+        }
     }
     let peak = left.iter().chain(&right).fold(1f32, |p, x| p.max(x.abs()));
     let volume = n(a, "volume", 0.75, 0., 1.)? / peak;

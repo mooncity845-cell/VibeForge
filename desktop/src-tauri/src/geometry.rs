@@ -18,7 +18,12 @@ impl Scene {
     fn block(&mut self, mat: usize, p: V, sz: V, c: V) {
         self.0[mat].cube(p, sz, c)
     }
-    pub(super) fn finish(self, name: &str) -> Result<(Vec<u8>, Value)> {
+    pub(super) fn finish(
+        self,
+        name: &str,
+        opts: &Value,
+        hinges: &[Value],
+    ) -> Result<(Vec<u8>, Value)> {
         let mut buffers = Vec::<u8>::new();
         let mut views = vec![];
         let mut access = vec![];
@@ -27,11 +32,21 @@ impl Scene {
         let mut triangles = 0;
         let mut meshes = Vec::<Value>::new();
         let mut group = 0;
+        let mut owners = Vec::new();
+        let mut owner = 0;
         for (i, m) in self.0.iter().enumerate() {
             if m.p.is_empty() {
                 continue;
             }
-            let (kind, metal, rough, alpha) = SURFACES[i];
+            if owner != i / SURFACES.len() {
+                if group > 0 {
+                    owners.push(owner);
+                    meshes.push(json!({"primitives":std::mem::take(&mut primitives)}));
+                    group = 0;
+                }
+                owner = i / SURFACES.len();
+            }
+            let (kind, metal, rough, alpha) = SURFACES[i % SURFACES.len()];
             let mut material = json!({"name":kind,"doubleSided":true,"pbrMetallicRoughness":{"metallicFactor":metal,"roughnessFactor":rough,"baseColorFactor":[1,1,1,alpha]}});
             if alpha < 1. {
                 material["alphaMode"] = json!("BLEND")
@@ -51,6 +66,7 @@ impl Scene {
                 };
                 let num = (end - start) / 9;
                 if group + num > 20000 {
+                    owners.push(owner);
                     meshes.push(json!({"primitives":std::mem::take(&mut primitives)}));
                     group = 0;
                 }
@@ -137,14 +153,22 @@ impl Scene {
         if triangles == 0 || triangles > 60000 {
             return Err("Budget de géométrie hors limites".into());
         }
+        owners.push(owner);
         meshes.push(json!({"primitives":primitives}));
         let nodes: Vec<_> = (0..meshes.len())
             .map(|i| json!({"name":format!("{name}_{}",i+1),"mesh":i}))
             .collect();
-        let doc = json!({"asset":{"version":"2.0","generator":"VibeForge"},"scene":0,"scenes":[{"nodes":(0..nodes.len()).collect::<Vec<_>>()}],"nodes":nodes,"meshes":meshes,"materials":mats,"buffers":[{"byteLength":buffers.len()}],"bufferViews":views,"accessors":access});
+        let mut doc = json!({"asset":{"version":"2.0","generator":"VibeForge"},"scene":0,"scenes":[{"nodes":(0..nodes.len()).collect::<Vec<_>>()}],"nodes":nodes,"meshes":meshes,"materials":mats,"buffers":[{"byteLength":buffers.len()}],"bufferViews":views,"accessors":access});
+        surfaces::animate(&mut doc, &mut buffers, &owners, hinges)?;
+        let textures = if opts["textured"] == true {
+            surfaces::embed(&mut doc, &mut buffers)?
+        } else {
+            0
+        };
+        doc["buffers"][0]["byteLength"] = json!(buffers.len());
         Ok((
             encode_glb(doc, buffers)?,
-            json!({"meshes":meshes.len(),"triangles":triangles,"materials":mats.len(),"format":"GLB 2.0","preset":name}),
+            json!({"textures":textures,"hinges":hinges.len(),"meshes":meshes.len(),"triangles":triangles,"materials":mats.len(),"format":"GLB 2.0","preset":name}),
         ))
     }
 }
@@ -208,8 +232,22 @@ fn rounded(m: &mut Mesh, size: V, radius: f32, color: V) {
 pub(super) fn compose(a: &Value) -> Result<(Vec<u8>, Value)> {
     let parts = list(a, "parts", 256)?;
     let mut scene = Scene::new();
+    let hinges = if a.get("hinges").is_some() {
+        list(a, "hinges", 16)?.as_slice()
+    } else {
+        &[]
+    };
+    for _ in hinges {
+        scene.0.extend(Scene::new().0);
+    }
     let mut budget = 0;
     for p in parts {
+        let owner = whole(p, "hinge", 0, 0, hinges.len())?;
+        let pivot = if owner == 0 {
+            [0.; 3]
+        } else {
+            vector(&hinges[owner - 1], "pivot", [0.; 3], -5000., 5000.)?
+        };
         let mat = SURFACES
             .iter()
             .position(|m| m.0 == s(p, "material", "paint"))
@@ -359,15 +397,15 @@ pub(super) fn compose(a: &Value) -> Result<(Vec<u8>, Value)> {
                 let v = |k: usize| {
                     let mut v = turn([t[k], t[k + 1], t[k + 2]], rot);
                     for j in 0..3 {
-                        v[j] += pos[j] + step[j] * i as f32
+                        v[j] += pos[j] - pivot[j] + step[j] * i as f32
                     }
                     v
                 };
-                scene.0[mat].tri(v(0), v(3), v(6), c)
+                scene.0[owner * SURFACES.len() + mat].tri(v(0), v(3), v(6), c)
             }
         }
     }
-    scene.finish("assembly")
+    scene.finish("assembly", a, hinges)
 }
 pub(super) fn building(a: &Value) -> Result<(Vec<u8>, Value)> {
     let w = n(a, "width", 24., 4., 100.)?;
@@ -567,7 +605,56 @@ pub(super) fn building(a: &Value) -> Result<(Vec<u8>, Value)> {
         [w * 0.55, 0.034, 0.05],
         light,
     );
-    let (bytes, mut meta) = scene.finish("building")?;
+    if a["lobby"] == true {
+        if w < 9. || d < 8. || fh < 3. {
+            return Err("Hall aménagé · minimum 9 × 8 m et 3 m par niveau".into());
+        }
+        // Reception counter, reveal, guest seating and illuminated rear feature wall.
+        let desk = 0.36 * w.min(16.);
+        b(3, [0., 0.64, 0.42], [desk, 1., 0.76], wood);
+        b(5, [0., 1.18, 0.42], [desk + 0.14, 0.08, 0.88], stone);
+        b(4, [0., 1.07, 0.027], [desk - 0.1, 0.027, 0.018], light);
+        for i in 0..(desk * 8.) as usize {
+            b(
+                1,
+                [-desk * 0.5 + 0.08 + i as f32 * 0.125, 0.59, 0.03],
+                [0.021, 0.89, 0.04],
+                frame,
+            )
+        }
+        for side in [-1., 1.] {
+            let x = desk * 0.28 * side;
+            b(1, [x, 1.36, 0.58], [0.05, 0.28, 0.08], frame);
+            b(1, [x, 1.57, 0.58], [0.61, 0.37, 0.05], frame);
+            let sx = side * (half - 0.97);
+            for j in 0..3 {
+                let sz = -1.85 + 0.78 * j as f32;
+                b(1, [sx, 0.32, sz], [0.64, 0.36, 0.70], frame);
+                b(7, [sx, 0.57, sz], [0.8, 0.15, 0.74], [0.13, 0.27, 0.24]);
+                b(
+                    7,
+                    [sx + side * 0.36, 0.88, sz],
+                    [0.12, 0.57, 0.74],
+                    [0.13, 0.27, 0.24],
+                );
+            }
+            b(
+                4,
+                [side * w * 0.23, fh - 0.34, d * 0.09],
+                [0.09, 0.1, d * 0.54],
+                light,
+            );
+        }
+        for i in -12..=12 {
+            b(
+                3,
+                [i as f32 * 0.19, (fh - 0.2) * 0.5, d * 0.5 - 0.32],
+                [0.11, fh - 0.6, 0.14],
+                wood,
+            )
+        }
+    }
+    let (bytes, mut meta) = scene.finish("building", a, &[])?;
     meta["floors"] = json!(floors);
     Ok((bytes, meta))
 }
@@ -598,14 +685,26 @@ pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
     let erosion = whole(a, "erosion", 4, 0, 32)?;
     let a_smooth = a["smoothNormals"].as_bool().unwrap_or(true);
     let island = a["island"].as_bool().unwrap_or(true);
+    let warp = n(a, "warp", 0., 0., 0.4)?;
+    let terraces = whole(a, "terraces", 0, 0, 32)?;
     let stride = r + 1;
     let mut heights = vec![0.; stride * stride];
     for (i, y) in heights.iter_mut().enumerate() {
         let x = (i % stride) as f32 / r as f32;
         let z = (i / stride) as f32 / r as f32;
+        let u = if warp == 0. {
+            x
+        } else {
+            1. + x + warp * (noise(4. * x, 4. * z, seed + 451) - 0.5)
+        };
+        let v = if warp == 0. {
+            z
+        } else {
+            1. + z + warp * (noise(4. * x, 4. * z, seed + 671) - 0.5)
+        };
         let (mut value, mut amplitude, mut total, mut scale) = (0., 1., 0., freq);
         for octave in 0..6 {
-            let m = noise(x * scale, z * scale, seed + octave * 713);
+            let m = noise(u * scale, v * scale, seed + octave * 713);
             value += amplitude * (1. - (2. * m - 1.).abs());
             total += amplitude;
             amplitude *= rough;
@@ -639,6 +738,14 @@ pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
         }
         for (v, d) in heights.iter_mut().zip(delta) {
             *v += d
+        }
+    }
+    if terraces > 0 {
+        let layers = terraces as f32;
+        for y in &mut heights {
+            let level = *y * layers;
+            let t = ((level.fract() - 0.7) / 0.3).clamp(0., 1.);
+            *y = (level.floor() + t * t * (3. - 2. * t)) / layers;
         }
     }
     // Flatten buildable plots or carve a continuous river along a normalized path.
@@ -757,7 +864,7 @@ pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
             [0.022, 0.32, 0.39],
         )
     }
-    let (b, mut meta) = scene.finish("terrain")?;
+    let (b, mut meta) = scene.finish("terrain", a, &[])?;
     meta["seed"] = json!(seed);
     meta["resolution"] = json!(r);
     Ok((b, meta))

@@ -618,6 +618,12 @@
                 "type": "number",
                 "minimum": 0.002,
                 "maximum": 25
+              },
+              "hinge": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 16,
+                "description": "1-based joint index. 0 is fixed. Keep position in world metres."
               }
             },
             "required": [
@@ -626,6 +632,65 @@
           },
           "minItems": 1,
           "maxItems": 256
+        },
+        "textured": {
+          "type": "boolean",
+          "description": "Embed procedural seamless PNG surface maps in the GLB"
+        },
+        "lobby": {
+          "type": "boolean",
+          "description": "Furnished reception for buildings at least 9 m wide, 8 m deep and 3 m per floor"
+        },
+        "hinges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "pivot": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": -5000,
+                  "maximum": 5000
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "angle": {
+                "type": "number",
+                "minimum": -360,
+                "maximum": 360,
+                "description": "Rotation in degrees"
+              },
+              "duration": {
+                "type": "number",
+                "minimum": 0.2,
+                "maximum": 15,
+                "description": "Seconds per cycle"
+              },
+              "axis": {
+                "type": "string",
+                "enum": [
+                  "x",
+                  "y",
+                  "z"
+                ]
+              },
+              "continuous": {
+                "type": "boolean",
+                "description": "True for continuous rotation, otherwise ease out and back"
+              }
+            },
+            "required": [
+              "pivot"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 16
         }
       },
       "required": [],
@@ -737,6 +802,22 @@
           },
           "minItems": 1,
           "maxItems": 12
+        },
+        "textured": {
+          "type": "boolean",
+          "description": "Embed procedural seamless PNG surface maps in the GLB"
+        },
+        "warp": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.4,
+          "description": "Domain distortion"
+        },
+        "terraces": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32,
+          "description": "Number of stepped levels before corridors. 0 to disable."
         }
       },
       "required": [],
@@ -856,6 +937,22 @@
               },
               "hidden": {
                 "type": "boolean"
+              },
+              "outline": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 8
+              },
+              "gradient": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "Bottom RGB multiplier for a vertical gradient on frames and buttons"
               }
             },
             "required": [
@@ -868,6 +965,10 @@
           },
           "minItems": 1,
           "maxItems": 64
+        },
+        "autoFit": {
+          "type": "boolean",
+          "description": "Move overflowing custom elements into bounds, fit text and report corrections"
         }
       },
       "required": [],
@@ -998,6 +1099,12 @@
           },
           "minItems": 1,
           "maxItems": 24
+        },
+        "loopBlend": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.5,
+          "description": "Blend final fraction back to first pose on custom looping tracks"
         }
       },
       "required": [],
@@ -1170,6 +1277,49 @@
                 "type": "number",
                 "minimum": 0,
                 "maximum": 5
+              },
+              "curve": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 10,
+                "description": "Normalized lifetime keys ordered from 0 to 1. Overrides size, colour and opacity.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "time": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "size": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 20
+                    },
+                    "opacity": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "color": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    }
+                  },
+                  "required": [
+                    "time",
+                    "size",
+                    "opacity",
+                    "color"
+                  ],
+                  "additionalProperties": false
+                }
               }
             },
             "required": [
@@ -1302,6 +1452,37 @@
                 "type": "number",
                 "minimum": -1,
                 "maximum": 1
+              },
+              "tremolo": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "tremoloHz": {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 50
+              },
+              "sustain": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "fmRatio": {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 8
+              },
+              "fmIndex": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 12
+              },
+              "pitchCurve": {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 6,
+                "description": "Pitch sweep exponent"
               }
             },
             "required": [
@@ -1328,6 +1509,12 @@
           "type": "number",
           "minimum": 0,
           "maximum": 0.88
+        },
+        "width": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2,
+          "description": "Mid-side stereo width for custom audio, 1 is unchanged"
         }
       },
       "required": [],
@@ -1454,6 +1641,37 @@
                 "type": "number",
                 "minimum": -1,
                 "maximum": 1
+              },
+              "tremolo": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "tremoloHz": {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 50
+              },
+              "sustain": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "fmRatio": {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 8
+              },
+              "fmIndex": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 12
+              },
+              "pitchCurve": {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 6,
+                "description": "Pitch sweep exponent"
               }
             },
             "required": [
@@ -1482,6 +1700,24 @@
           "type": "number",
           "minimum": 0,
           "maximum": 0.88
+        },
+        "width": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2,
+          "description": "Mid-side stereo width for custom audio, 1 is unchanged"
+        },
+        "grid": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16,
+          "description": "Quantize note starts to this many subdivisions per beat"
+        },
+        "swing": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.45,
+          "description": "Delay offbeat eighth notes by this fraction of half a beat"
         }
       },
       "required": [],
@@ -1587,6 +1823,233 @@
       "required": [
         "tool"
       ]
+    }
+  },
+  {
+    "name": "consult_expert",
+    "description": "Read a specialist workflow and concrete acceptance tests before designing or checking a feature.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "specialty": {
+          "type": "string",
+          "enum": [
+            "game_design",
+            "programming",
+            "economy",
+            "construction",
+            "monetization"
+          ]
+        }
+      },
+      "required": [
+        "specialty"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "audit_project",
+    "description": "Review project Lua/Luau lines for common risks, with file and line numbers. Static heuristics only. Follow with check_luau and Studio tests.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "simulate_economy",
+    "description": "Run 512 seeded free-player paths for each of 25%, 50%, 75% win rates. Buy one item as soon as possible. Compare blockage and purchasing pace.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "price": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "initial": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "rounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "winReward": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "lossReward": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "cost": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "review_checklist",
+    "description": "Read human acceptance criteria and last three Studio diagnostic reports for this project. Active VibeForge server required.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "check_luau",
+    "description": "Compile source without executing it via VibeForge. Requires the active project and local server. On syntax failure repair the source and verify again.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100000
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "preview_model",
+    "description": "Return three local rendered images of a generated GLB, including the moving pose when present. Requires active project and VibeForge server. Inspect images, correct and regenerate if needed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "studio_playtest",
+    "description": "Run a confirmed scenario in the selected edit or play session. Use studio_native discover first and start/stop play separately. Provide studio_id and steps or replay=true alone. Every run appends a console check. Supply camera={} for a final screenshot. Use live native schemas in arguments, console and camera. At least one successful expect on a read is needed. Inspect images, fix, replay at most twice. Stop on denial.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "studio_id": {
+          "type": "string"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tool": {
+                "type": "string",
+                "enum": [
+                  "get_studio_state",
+                  "search_game_tree",
+                  "inspect_instance",
+                  "get_console_output",
+                  "screen_capture",
+                  "character_navigation",
+                  "user_keyboard_input",
+                  "user_mouse_input"
+                ]
+              },
+              "arguments": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "expect": {
+                "type": "string",
+                "description": "Required case-sensitive literal for a positive assertion"
+              },
+              "reject": {
+                "type": "string",
+                "description": "Forbidden literal"
+              },
+              "waitMs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2500
+              }
+            },
+            "required": [
+              "tool"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 12
+        },
+        "console": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "camera": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "replay": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
     }
   }
 ]

@@ -1,8 +1,27 @@
-# VibeForge 2 · alpha 5 pour Windows x64
+# VibeForge 2 · alpha 6 pour Windows x64
 
 VibeForge rassemble des terminaux interactifs, sept générateurs paramétriques et une liaison facultative avec Roblox Studio. L’application utilise Tauri et le composant WebView2 de Windows. Elle n’embarque ni Chromium, ni les assistants, ni leurs modèles.
 
-## Alpha 5 · Versions, équipe et sauvegarde en ligne
+## Alpha 6 · Vérifier, corriger et rejouer
+
+Active le serveur local dans VibeForge et ouvre ton projet dans un terminal IA. Pour un premier essai, demande à l’agent « Lis mes critères de test. Construis une porte articulée en bois avec une poignée. Vérifie les trois vues, corrige les défauts visibles et montre-moi le résultat avant tout envoi. »
+
+Les cinq guides couvrent le game design, la programmation, l’économie, la construction et la monétisation. Ils sont accessibles par `consult_expert`, les ressources et les prompts MCP. Les clients décident des outils qu’ils invoquent et doivent accepter les images pour pouvoir les examiner. Ces guides orientent l’agent déjà installé.
+
+- `preview_model` renvoie trois vues locales du dernier modèle ou terrain choisi, dont une à mi-animation. C’est le rendu Three.js de VibeForge. Vérifie les collisions et la lumière dans Studio.
+- `check_luau` compile une source sans l’exécuter. `audit_project` suggère des lignes à relire dans les scripts. Ce contrôle textuel peut se tromper. `simulate_economy` compare trois groupes de 512 joueurs simulés pour un achat gratuit en monnaie du jeu.
+- **Versions → Tests Studio** permet d’ajouter jusqu’à 40 critères au projet. Seul l’utilisateur peut les cocher dans ce panneau. `review_checklist` les lit avec les trois derniers rapports. Les captures du dernier test restent consultables dans la fenêtre. La liste et les résultats sont en mémoire jusqu’à l’arrêt du serveur.
+- Dans une place de test, active le MCP de Studio et demande à l’agent de découvrir les schémas avec `studio_native` et `discover`, de sélectionner ton instance et de vérifier son état. Le démarrage et l’arrêt de la partie nécessitent chacun une autorisation séparée.
+- `studio_playtest` lance sur confirmation de 1 à 12 étapes sur la même instance. Il permet de lire des objets, simuler des commandes et recueillir des preuves, avec lecture finale de la console et jusqu’à trois captures. Relis le scénario, car les interactions peuvent déclencher la logique de ton jeu. Les résultats sont communiqués au client IA. Le texte de la console peut inclure des erreurs plus anciennes.
+- Chaque vérification `expect` cherche un texte littéral sensible à la casse. `reject` signale une expression interdite. `PASS` exige une preuve positive en lecture. Un incident d’outil ou l’absence de preuve peut donner `INCONCLUSIVE`. `FAIL` signale une assertion manquée ou un indice d’erreur. Les images restent à examiner.
+- Après un échec, l’assistant peut corriger la source et rejouer le scénario avec `{"replay":true}` deux fois dans la même session MCP. Chaque relance demande confirmation, comme chaque modification de scène et chaque envoi Roblox. En cas de refus, le scénario mémorisé est abandonné. C’est l’assistant choisi qui décide de la correction et sollicite les outils. Aucun agent autonome n’est lancé en arrière-plan.
+
+## Versions, équipe et sauvegarde en ligne
+
+Dans **Versions → Notes**, chaque membre peut commenter une version précise. Les 100 derniers messages de la version sont visibles après synchronisation et réouverture des notes. Les noms sont déclaratifs. Les accès dépendent du dossier choisi.
+
+À partir de trois sauvegardes, **Fusionner** propose de sélectionner la base commune puis les contributions A et B. Les changements indépendants, suppressions comprises, sont repris automatiquement. Si le même fichier diverge, compare les extraits et choisis le fichier entier à garder. Les 20 premiers conflits de scripts courts affichent jusqu’à 2 400 caractères par côté. Le résultat est une copie distincte. Sauvegarde le travail en cours avant de le sélectionner. La fusion concerne les fichiers compatibles enregistrés, sans édition simultanée.
+
 
 Après ouverture du projet, **Versions → Enregistrer** crée une version locale sans ajouter de fichier au jeu. Les fichiers identiques ne sont conservés qu’une fois par historique. La liste présente les 100 versions les plus récentes. **Comparer** indique les fichiers différents. **Restaurer une copie** vérifie les empreintes SHA-256 et écrit une nouvelle arborescence dans le dossier parent que tu choisis. Ouvre-la via **Ouvrir un dossier**. L’original reste intact.
 
@@ -23,6 +42,11 @@ Active le serveur de VibeForge et le MCP officiel de Studio pour utiliser studio
 Dans un terminal, clique sur le micro ou presse **Ctrl + Espace**. Le pack vocal facultatif télécharge environ 82 Mo au premier usage. L’app vérifie les empreintes du [moteur whisper.cpp 1.8.2](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.8.2) et du [modèle Tiny multilingue](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny.bin). Choisis une des 25 langues, autorise le microphone, dicte 60 secondes au maximum puis relis la transcription. La précision dépend de la langue, du bruit et du modèle. La transcription est locale, les fichiers temporaires sont retirés après traitement. **Insérer sans envoyer** colle une seule ligne dans le terminal. Windows + H reste une solution de repli dans la zone de texte. Pour libérer l’espace du pack, ferme VibeForge puis retire uniquement %LOCALAPPDATA%/VibeForge2/voice-182.
 
 ## Outils créatifs réservés aux agents
+
+Dans cette version, `textured` ajoute des cartes PNG procédurales intégrées aux GLB. `lobby` aménage le rez-de-chaussée. Pour animer des pièces, crée jusqu’à 16 entrées `hinges` avec pivot, axe, durée, angle et rotation continue facultative. Chaque pièce référence son pivot par `hinge` à partir de 1. Les coordonnées sont en mètres. L’animation GLB ne crée pas de contraintes physiques Roblox. `warp` et `terraces` modifient le relief avant les couloirs.
+
+Pour les compositions personnalisées, `autoFit` corrige les débordements de cadres avant export et estime la taille du texte. Vérifie le résultat sur mobile. Les interfaces proposent aussi bordures et dégradés. `loopBlend` raccorde la fin des pistes au début. `curve` anime couleur, opacité et taille des particules avec 2 à 10 clés. Les voix audio gèrent trémolo, maintien, modulation de fréquence, balayage et largeur stéréo. Les notes utilisent aussi `grid` et `swing`.
+
 
 - 3D et terrain. Les grands GLB sont découpés sans simplification avec un maximum de 20 000 triangles par maillage. Le budget est revérifié pour les envois GLB. Les tubes suivent un chemin de points 3D. Des corridors avec hauteur et bord progressif permettent de creuser un chenal ou d’aplanir un terrain.
 - Interface et animation. Les boutons peuvent basculer la visibilité d’un calque. L’animation accepte la symétrie, les rotations par le chemin court et des marqueurs de synchronisation. Lecture à vitesse normale, 0,25 ou 0,1.
@@ -49,7 +73,7 @@ Dans **Connexion**, sélectionne uniquement les accès voulus. Le jeton d’acc�
 ## Démarrer
 
 1. Dans [Actions → VibeForge 2 • Windows](https://github.com/mooncity845-cell/VibeForge/actions/workflows/v2.yml?query=branch%3Av2), ouvre une compilation réussie de la branche `v2`. Connecte-toi à GitHub pour télécharger l’archive **VibeForge-2-Windows-x64**. Les archives sont conservées 30 jours.
-2. Extrais le ZIP. Vérifie la provenance de l’installateur avant de lancer le fichier `x64-setup.exe`. Cette alpha est non signée. Tu peux comparer le résultat de `Get-FileHash .\VibeForge_2.0.0-alpha.5_x64-setup.exe` avec le SHA-256 du journal de compilation. L’installation concerne ton compte Windows. Si WebView2 manque, sa récupération nécessite Internet.
+2. Extrais le ZIP. Vérifie la provenance de l’installateur avant de lancer le fichier `x64-setup.exe`. Cette alpha est non signée. Tu peux comparer le résultat de `Get-FileHash .\VibeForge_2.0.0-alpha.6_x64-setup.exe` avec le SHA-256 du journal de compilation. L’installation concerne ton compte Windows. Si WebView2 manque, sa récupération nécessite Internet.
 3. Lance VibeForge, consulte le diagnostic et clique sur **Continuer**. Ouvre un dossier existant ou choisis **Nouveau projet** pour créer un dossier local vide. Le premier lancement installe le plugin local. Pour générer des fichiers avec un agent, tu peux choisir un dossier vide et laisser le serveur éteint.
 4. Si tu as déjà un CLI installé, choisis **Ajouter un agent**. Connecte-toi dans le terminal de ce fournisseur si nécessaire. Les comptes, quotas et conditions restent ceux du fournisseur. VibeForge ne demande aucune clé API. La présence d’un exécutable ne confirme ni la connexion ni les droits de ton compte.
 
@@ -72,7 +96,7 @@ VibeForge cherche `codex`, `claude`, `opencode`, `grok`, `agy` et `powershell` d
 - **Ctrl + Maj + N** ouvre le choix des agents. Jusqu’à quatre terminaux peuvent rester actifs dans la fenêtre, tous projets confondus. Déplace un en-tête sur un autre pour les échanger. Fais glisser une séparation pour redimensionner les panneaux. Double-clique dessus pour rétablir les proportions.
 - **Ctrl + K** recherche un projet ou un agent hors du terminal. **Ctrl + Maj + C** copie la sélection du terminal.
 - Le serveur MCP est lancé sur les flux standard par le CLI. Codex et Claude Code reçoivent leur configuration en argument, OpenCode v2 par variable d’environnement. Dans Réglages, **Activer MCP** propose un fichier de projet pour Grok (`.grok/config.toml`) et Antigravity (`.agents/mcp_config.json`). Les configurations existantes sont conservées. Ces fichiers peuvent contenir tes chemins Windows locaux. Vérifie-les avant de partager un projet.
-- Pour un client configuré à la main, utilise le chemin de `vibeforge.exe` et les deux arguments `--mcp` et le chemin absolu du projet. Les 22 outils sont décrits dans [tools.json](src-tauri/src/tools.json). Les options et la prise en charge de MCP dépendent de la version du client.
+- Pour un client configuré à la main, utilise le chemin de `vibeforge.exe` et les deux arguments `--mcp` et le chemin absolu du projet. Les 29 outils sont décrits dans [tools.json](src-tauri/src/tools.json). Les options et la prise en charge de MCP dépendent de la version du client.
 
 Essaie cette demande dans un agent connecté à MCP.
 
@@ -90,7 +114,7 @@ L’accueil propose de choisir un projet. Ouvre ensuite un terminal dans **Agent
 | Barre de vie, menu et inventaire | JSON convertible en ScreenGui dans StarterGui. Les boutons peuvent afficher ou cacher un calque ciblé |
 | Salut, marche et repos R6/R15 | Poses interpolées sur un mannequin simplifié. Vérifie le brouillon KeyframeSequence sur ton rig avant publication |
 | Étincelles, fumée et éclats | Aperçu de particules et insertion d’un ParticleEmitter dans Studio |
-| Bruitages et musique | Synthèse WAV mono à 22 050 Hz. Import manuel, avec les autorisations audio Roblox requises |
+| Bruitages et musique | Synthèse WAV mono ou stéréo à 22 050 ou 44 100 Hz selon la recette. Import manuel, avec les autorisations audio Roblox requises |
 
 ### Contrôle des moteurs par les agents
 

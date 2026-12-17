@@ -166,6 +166,17 @@ fn exchange(input: impl Read, mut out: impl Write, request: Option<Value>) -> Re
         .iter()
         .filter(|t| NATIVE.contains(&t["name"].as_str().unwrap_or("")))
         .collect();
+    if name == "playtest" {
+        let mut seq = 2;
+        return crate::lab::scenario(&args["arguments"], &available, |tool, params| {
+            seq += 1;
+            let msg = json!({"jsonrpc":"2.0","id":seq,"method":"tools/call","params":{"name":tool,"arguments":params}});
+            writeln!(out, "{msg}")
+                .and_then(|_| out.flush())
+                .map_err(|e| e.to_string())?;
+            response(&mut r, seq)
+        });
+    }
     if name == "discover" {
         return Ok(json!({"content":[{"type":"text","text":json!(available).to_string()}]}));
     }
@@ -289,4 +300,20 @@ fn native_proxy_is_scoped() {
         ask("screen_capture", json!({"studio_id":"x"})).unwrap()["content"][0]["type"],
         "image"
     );
+}
+
+#[test]
+fn playtest_stdio_preserves_instance_and_collects_console() {
+    let stream=[
+ json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}}}),
+ json!({"tools":[{"name":"inspect_instance","inputSchema":{}},{"name":"get_console_output","inputSchema":{}}]}),
+ json!({"content":[{"type":"text","text":"Porte"}]}),
+ json!({"content":[{"type":"text","text":"[error] script failed"}]})
+ ].into_iter().enumerate().map(|(i,r)|format!("{}\n",json!({"jsonrpc":"2.0","id":i+1,"result":r}))).collect::<String>();
+    let mut out = vec![];
+    let r=exchange(stream.as_bytes(),&mut out,Some(json!({"tool":"playtest","arguments":{"studio_id":"selected","steps":[{"tool":"inspect_instance","expect":"Porte"}]}}))).unwrap();
+    assert_eq!(r["structuredContent"]["verdict"], "FAIL");
+    let log = String::from_utf8(out).unwrap();
+    assert_eq!(log.matches("selected").count(), 2);
+    assert_eq!(log.matches("get_console_output").count(), 1);
 }
