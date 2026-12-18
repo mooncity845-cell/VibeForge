@@ -3,35 +3,133 @@
 local HttpService = game:GetService("HttpService")
 local ChangeHistoryService = game:GetService("ChangeHistoryService")
 local RunService = game:GetService("RunService")
-local toolbar = plugin:CreateToolbar("VibeForge Sync")
-local button = toolbar:CreateButton("Sync V2", "Connecter VibeForge", "")
-local widgetInfo = DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Right, false, false, 320, 390, 250, 370)
-local widget = plugin:CreateDockWidgetPluginGui("VibeForgeSyncV2", widgetInfo)
-widget.Title = "VibeForge • Studio"
+local toolbar = plugin:CreateToolbar("VibeForge")
+local button = toolbar:CreateButton("VibeForgeSyncV2", "Afficher VibeForge et la cible de l’IA", "rbxasset://textures/sparkle.png", "VibeForge")
+button.ClickableWhenViewportHidden=true
+local widgetInfo = DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Right, false, false, 320, 455, 254, 260)
+local created,widget=pcall(function()
+    return plugin:CreateDockWidgetPluginGuiAsync("VibeForgeSyncV2",widgetInfo)
+end)
+if not created then widget=plugin:CreateDockWidgetPluginGui("VibeForgeSyncV2",widgetInfo) end
+widget.Title = "VibeForge"
 local function create(class, props, parent)
     local obj = Instance.new(class)
     for k,v in pairs(props) do obj[k] = v end
     obj.Parent = parent
     return obj
 end
-local theme = {bg=Color3.fromRGB(20,25,32), input=Color3.fromRGB(34,42,52), text=Color3.fromRGB(235,240,240), accent=Color3.fromRGB(130,236,190)}
-local frame = create("Frame",{Size=UDim2.fromScale(1,1),BackgroundColor3=theme.bg,BorderSizePixel=0},widget)
-create("UIPadding",{PaddingTop=UDim.new(0,14),PaddingBottom=UDim.new(0,14),PaddingLeft=UDim.new(0,14),PaddingRight=UDim.new(0,14)},frame)
-create("UIListLayout",{Padding=UDim.new(0,10),SortOrder=Enum.SortOrder.LayoutOrder},frame)
-local function label(txt,height,order)
-    return create("TextLabel",{Text=txt,TextColor3=theme.text,BackgroundTransparency=1,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=13,Size=UDim2.new(1,0,0,height),LayoutOrder=order},frame)
+local active,allowWrites,linking=false,false,false
+local studioId=""
+local generation=0
+local windowId=HttpService:GenerateGUID(false)
+local selection=game:GetService("Selection")
+local pinned={}
+local focusVersion=0
+local panel={}
+do
+    local rgb=Color3.fromRGB
+    local bg,card,line=rgb(17,18,23),rgb(27,28,36),rgb(51,52,66)
+    local ink,muted,accent,mint=rgb(243,242,250),rgb(170,172,192),rgb(193,175,255),rgb(139,233,193)
+    local surface=create("ScrollingFrame",{Name="VibeForge",BackgroundColor3=bg,BorderSizePixel=0,Size=UDim2.fromScale(1,1),
+        ScrollBarThickness=3,ScrollBarImageColor3=line,ScrollingDirection=Enum.ScrollingDirection.Y,CanvasSize=UDim2.fromOffset(0,421)},widget)
+    local function round(obj,r)
+        create("UICorner",{CornerRadius=UDim.new(0,r)},obj)
+        return obj
+    end
+    local function block(parent,x,y,w,h,fill,r)
+        return round(create("Frame",{Position=UDim2.fromOffset(x,y),Size=w>0 and UDim2.fromOffset(w,h) or UDim2.new(1,w,0,h),BackgroundColor3=fill,BorderSizePixel=0},parent),r)
+    end
+    local function text(parent,x,y,w,h,value,size,tint,bold)
+        return create("TextLabel",{Position=UDim2.fromOffset(x,y),Size=w>0 and UDim2.fromOffset(w,h) or UDim2.new(1,w,0,h),
+            BackgroundTransparency=1,Text=value,Font=bold and Enum.Font.GothamMedium or Enum.Font.Gotham,
+            TextColor3=tint,TextSize=size,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},parent)
+    end
+    local function action(parent,x,y,w,h,value)
+        return round(create("TextButton",{Position=UDim2.fromOffset(x,y),Size=w>0 and UDim2.fromOffset(w,h) or UDim2.new(1,w,0,h),
+            Text=value,TextSize=13,Font=Enum.Font.GothamMedium,BackgroundColor3=line,TextColor3=ink,BorderSizePixel=0},parent),8)
+    end
+    -- The same three-bar mark as the desktop app, drawn with native controls.
+    local logo=block(surface,16,16,32,32,rgb(26,53,45),9)
+    for i,h in ipairs({12,20,14}) do block(logo,7+7*(i-1),16-h/2,4,h,i==2 and rgb(166,249,210) or rgb(105,203,162),2) end
+    text(surface,57,15,-157,34,"VibeForge",17,ink,true)
+    local chip=block(surface,0,20,93,24,card,12)
+    chip.Position=UDim2.new(1,-109,0,20)
+    local dot=block(chip,9,9,6,6,muted,3)
+    local badge=text(chip,21,0,-23,24,"En attente",11,muted,true)
+    text(surface,17,68,-108,16,"SCÈNE",11,muted,true)
+    local code=text(surface,0,68,74,16,"#"..windowId:sub(1,6),11,muted,false)
+    code.TextXAlignment=Enum.TextXAlignment.Right
+    code.Position=UDim2.new(1,-90,0,68)
+    local name=text(surface,16,88,-32,25,game.Name,19,ink,true)
+    local hint=text(surface,17,116,-34,44,"Recherche de VibeForge…",12,muted,false)
+    hint.TextTruncate=Enum.TextTruncate.None
+    hint.TextWrapped=true
+    hint.TextYAlignment=Enum.TextYAlignment.Top
+    local target=block(surface,15,168,-30,105,card,12)
+    create("UIStroke",{Thickness=1,Color=line},target)
+    local caption=text(target,13,10,-26,15,"CIBLE DE L’IA",11,accent,true)
+    local focus=text(target,13,30,-26,24,"Aucune sélection",14,ink,true)
+    panel.pin=action(target,11,61,-22,33,"Épingler la sélection")
+    panel.write=action(surface,15,287,-30,37,"Autoriser les modifications")
+    local history=text(surface,17,333,-34,20,"Aucune activité",12,muted,false)
+    block(surface,16,365,-32,1,line,0)
+    panel.pause=action(surface,12,375,107,32,"Pause")
+    panel.profile=action(surface,0,375,125,32,"Lier mon profil")
+    panel.profile.Position=UDim2.new(1,-136,0,375)
+    for _,b in ipairs({panel.pause,panel.profile}) do
+        b.BackgroundTransparency=1
+        b.TextColor3=muted
+        b.TextSize=12
+        b.MouseEnter:Connect(function() b.TextColor3=ink end)
+        b.MouseLeave:Connect(function() b.TextColor3=muted end)
+    end
+    panel.pause.TextXAlignment=Enum.TextXAlignment.Left
+    panel.profile.TextXAlignment=Enum.TextXAlignment.Right
+    function panel.targets()
+        local locked=#pinned>0
+        local items=locked and pinned or selection:Get()
+        local n=#items
+        caption.Text=locked and "CIBLE ÉPINGLÉE" or "CIBLE DE L’IA"
+        caption.TextColor3=locked and mint or accent
+        focus.Text=n==0 and "Sélectionne un objet" or n==1 and items[1].Name or tostring(n).." objets"
+        local enabled=studioId~="" and (locked or (n>0 and n<=24))
+        panel.pin.Active=enabled
+        panel.pin.AutoButtonColor=enabled
+        panel.pin.Text=locked and "Libérer la sélection" or n>24 and "24 objets maximum" or "Épingler la sélection"
+        panel.pin.BackgroundColor3=enabled and (locked and rgb(36,67,58) or accent) or line
+        panel.pin.TextColor3=enabled and (locked and mint or bg) or muted
+    end
+    function panel.render(message)
+        local live=studioId~=""
+        local tone=live and mint or active and accent or muted
+        badge.Text=live and "Connecté" or active and "En attente" or "En pause"
+        dot.BackgroundColor3=tone
+        badge.TextColor3=tone
+        chip.BackgroundColor3=live and rgb(27,53,46) or card
+        name.Text=game.Name
+        panel.write.Active=live
+        panel.write.AutoButtonColor=live
+        panel.write.TextColor3=live and ink or muted
+        panel.write.BackgroundColor3=live and allowWrites and rgb(36,67,58) or card
+        panel.write.Text=allowWrites and "Revenir en lecture seule" or "Autoriser les modifications"
+        panel.pause.Text=active and "Mettre en pause" or "Reprendre"
+        if not linking then
+            hint.Text=live and (allowWrites and "Chaque modification demande ton accord dans VibeForge." or "Lecture seule. L’IA peut examiner ta scène.") or message
+        end
+        if widget.Enabled then panel.targets() end
+    end
+    function panel.activity(label,failed)
+        history.Text=label
+        history.TextColor3=failed and rgb(255,172,154) or muted
+    end
+    panel.message=hint
+    selection.SelectionChanged:Connect(panel.targets)
+    panel.targets()
+    widget:GetPropertyChangedSignal("Enabled"):Connect(function() button:SetActive(widget.Enabled) if widget.Enabled then panel.targets() end end)
+    button:SetActive(widget.Enabled)
 end
-local function action(txt,order)
-    return create("TextButton",{Text=txt,TextColor3=theme.text,BackgroundColor3=theme.input,BorderSizePixel=0,Font=Enum.Font.GothamMedium,TextSize=13,Size=UDim2.new(1,0,0,36),LayoutOrder=order},frame)
-end
-label("VibeForge Sync",26,1)
-label("Connexion automatique en lecture seule. Les erreurs restent en mémoire pendant la connexion.",62,2)
-local connectButton = action("Reprendre la connexion",3)
-local writeButton = action("Modifications : désactivées",4)
-local profileButton = action("Associer mon profil",5)
-local statusLabel = label("Hors ligne",74,6)
-local active = false
-local linking=false
+local connectButton,writeButton,profileButton,statusLabel=panel.pause,panel.write,panel.profile,panel.message
+local function updateStatus(text) panel.render(text) end
 profileButton.MouseButton1Click:Connect(function()
     if linking then return end
     linking=true
@@ -50,20 +148,14 @@ profileButton.MouseButton1Click:Connect(function()
         send("profile/"..tostring(userId))
         return "Identifiant transmis. Vérifie ton profil dans VibeForge."
     end)
-    profileButton.Text=if ok then "Profil Roblox" else "Réessayer l’association"
+    profileButton.Text=if ok then "Profil Roblox" else "Réessayer"
     statusLabel.Text=ok and message or "Dans VibeForge, ouvre ton compte et choisis « Associer via Studio ». Autorise la requête HTTP locale."
     task.delay(4,function()
         linking=false
-        profileButton.Text="Associer mon profil"
+        profileButton.Text="Lier mon profil"
         if not active then statusLabel.Text="En pause pour cette scène" end
     end)
 end)
-local allowWrites = false
-local studioId = ""
-local generation = 0
-local function updateStatus(text)
-    if not linking then statusLabel.Text = text end
-end
 local function getRoot()
     local root = workspace:FindFirstChild("VibeForge")
     if root and (not root:IsA("Folder") or not root:GetAttribute("VibeForgeManaged")) then error("Le nom VibeForge est occupé par un objet non géré") end
@@ -236,7 +328,205 @@ local function output(args)
     return {session=studioId,placeId=game.PlaceId,cursor=sequence,count=#rows,entries=rows,
         truncated=cursor<sequence-#events or cursor>sequence}
 end
+-- Session-local handles avoid confusing two objects with the same full name.
+local handles,back,plan={},{},nil
+local nextRef=0
+local function resetContext()
+    handles={}
+    back={}
+    nextRef=0
+    pinned={}
+    focusVersion+=1
+    plan=nil
+    panel.activity("Aucune activité")
+end
+local function alive(o)
+    return o and o:IsDescendantOf(workspace) and not o:IsA("Terrain")
+end
+local function allowed(o)
+    return alive(o) and (o:IsA("BasePart") or o:IsA("Model") or o:IsA("Folder") or o:IsA("Light") or o:IsA("Attachment"))
+end
+local function ref(o)
+    if back[o] then return back[o] end
+    nextRef+=1
+    local id=studioId.."/"..nextRef
+    local expired=studioId.."/"..(nextRef-2048)
+    if handles[expired] then back[handles[expired]]=nil handles[expired]=nil end
+    handles[id]=o
+    back[o]=id
+    return id
+end
+local function resolve(id)
+    local o=handles[id]
+    assert(allowed(o),"Objet supprimé ou référence expirée. Relis la scène.")
+    return o
+end
+local function xyz(v) return {v.X,v.Y,v.Z} end
+local function describe(o,detail)
+    local row={id=ref(o),path=shortPath(o),class=o.ClassName}
+    if o:IsA("BasePart") then
+        row.position=xyz(o.Position)
+        row.size=xyz(o.Size)
+        row.color="#"..o.Color:ToHex()
+        row.material=o.Material.Name
+        row.anchored=o.Anchored
+        row.collidable=o.CanCollide
+        if detail then
+            row.rotation=xyz(o.Orientation)
+            row.transparency=o.Transparency
+            row.locked=o.Locked
+            row.frame={o.CFrame:GetComponents()}
+        end
+    elseif o:IsA("Model") and detail then
+        local ok,frame,size=pcall(function() return o:GetBoundingBox() end)
+        if ok then row.position=xyz(frame.Position) row.size=xyz(size) end
+    elseif o:IsA("Light") then
+        row.brightness=o.Brightness
+        row.color="#"..o.Color:ToHex()
+        row.enabled=o.Enabled
+    elseif o:IsA("Attachment") then
+        row.position=xyz(o.WorldPosition)
+    end
+    if detail then
+        local children=o:GetChildren()
+        row.childCount=#children
+        row.children={}
+        for i,child in ipairs(children) do
+            if i>10 then row.more=true break end
+            if allowed(child) then table.insert(row.children,{id=ref(child),class=child.ClassName,path=shortPath(child)}) end
+        end
+    end
+    return row
+end
+local function forgetPin()
+    pinned={}
+    plan=nil
+    focusVersion+=1
+    panel.targets()
+end
+panel.pin.MouseButton1Click:Connect(function()
+    if #pinned>0 then forgetPin() return end
+    local items=selection:Get()
+    if studioId=="" or #items==0 or #items>24 then return end
+    for _,o in ipairs(items) do
+        if not allowed(o) then panel.activity("Choisis un objet 3D dans Workspace.",true) return end
+    end
+    pinned=table.clone(items)
+    focusVersion+=1
+    panel.targets()
+    panel.activity("Cible disponible pour ton agent")
+end)
+local function context()
+    local items=#pinned>0 and pinned or selection:Get()
+    local r={session=studioId,placeId=game.PlaceId,mode=RunService:IsEdit() and "edit" or "play",units="studs",
+        selection={},pinned=#pinned>0,selectedCount=#items,writes=allowWrites,focus=focusVersion}
+    local camera=workspace.CurrentCamera
+    if camera then
+        r.camera={position=xyz(camera.CFrame.Position),look=xyz(camera.CFrame.LookVector),fieldOfView=camera.FieldOfView}
+    end
+    for i,o in ipairs(items) do
+        if i>24 then r.partial=true break end
+        if allowed(o) then table.insert(r.selection,describe(o,true)) else r.partial=true end
+    end
+    return r
+end
+local function search(a)
+    local needle=string.lower(a.name or "")
+    local class=a.class or ""
+    local root=a.root and resolve(a.root) or workspace
+    assert(#needle<=128 and #class<=64 and (#needle>0 or #class>0 or root~=workspace),"Précise un nom, une classe ou une racine.")
+    local limit=math.clamp(math.floor(tonumber(a.limit) or 20),1,50)
+    local results={items={},visited=0,partial=false}
+    local queue={root}
+    local front=1
+    while front<=#queue do
+        local current=queue[front]
+        front+=1
+        if current~=root and allowed(current) and (class=="" or current:IsA(class))
+            and (#needle==0 or string.find(string.lower(current.Name),needle,1,true)) then
+            if #results.items>=limit then results.partial=true break end
+            table.insert(results.items,describe(current,false))
+        end
+        for _,child in ipairs(current:GetChildren()) do
+            if #queue>=6001 then results.partial=true break end
+            table.insert(queue,child)
+        end
+        results.visited=front-2
+        if front%500==0 then task.wait() end
+    end
+    return results
+end
+local function inspect(a)
+    assert(type(a.ids)=="table" and #a.ids>=1 and #a.ids<=24,"1 à 24 identifiants attendus")
+    local items={}
+    for _,id in ipairs(a.ids) do table.insert(items,describe(resolve(id),true)) end
+    return {items=items}
+end
+-- The agent only proposes a delta. The plugin computes the before/after
+-- values from the actual pinned instances and stores a short-lived plan.
+local function safePart(p)
+    if not (alive(p) and p:IsA("BasePart") and p.Anchored and not p.Locked) then return false end
+    for _,other in ipairs(p:GetConnectedParts(true)) do if other~=p then return false end end
+    return true
+end
+local function prepare(a)
+    assert(allowWrites and RunService:IsEdit() and #pinned>0,"Épingle les pièces et autorise les modifications.")
+    assert(a.focus==focusVersion and a.session==studioId,"Cible modifiée. Relis scene_context.")
+    assert(type(a.changes)=="table" and #a.changes>=1 and #a.changes<=24,"Liste de modifications incorrecte")
+    local staged={token=HttpService:GenerateGUID(false),version=focusVersion,time=os.clock(),items={}}
+    local preview={}
+    local seen={}
+    for _,change in ipairs(a.changes) do
+        local part=resolve(change.id)
+        assert(table.find(pinned,part) and not seen[part] and safePart(part),"Choisis des pièces épinglées, ancrées, non verrouillées et sans assemblage.")
+        seen[part]=true
+        assert(change.offset or change.size or change.color or change.yaw,"Modification vide")
+        for _,field in ipairs({"size","offset"}) do
+            local value=change[field]
+            assert(value==nil or (type(value)=="table" and #value==3),"Trois coordonnées attendues.")
+        end
+        local offset=vec(change.offset)
+        local size=change.size and vec(change.size) or part.Size
+        local yaw=change.yaw or 0
+        assert(type(yaw)=="number" and math.abs(yaw)<=360 and offset.Magnitude<=512,"Déplacement ou angle invalide")
+        assert(math.min(size.X,size.Y,size.Z)>=0.035 and math.max(size.X,size.Y,size.Z)<=512,"Dimensions invalides")
+        if change.color then assert(type(change.color)=="string" and change.color:match("^#%x%x%x%x%x%x$"),"Couleur #RRGGBB attendue") end
+        local tint=change.color and Color3.fromHex(change.color) or part.Color
+        local frame=(part.CFrame+offset)*CFrame.Angles(0,math.rad(yaw),0)
+        table.insert(staged.items,{object=part,oldFrame=part.CFrame,oldSize=part.Size,oldColor=part.Color,
+            path=part:GetFullName(),frame=frame,size=size,tint=tint})
+        table.insert(preview,{path=shortPath(part),id=change.id,position={xyz(part.Position),xyz(frame.Position)},size={xyz(part.Size),xyz(size)},color={"#"..part.Color:ToHex(),"#"..tint:ToHex()},yaw=yaw})
+    end
+    plan=staged
+    return {token=plan.token,changes=preview}
+end
+local function applyPlan(a)
+    assert(allowWrites and RunService:IsEdit(),"Modifications indisponibles")
+    local batch=plan
+    assert(batch and batch.token==a.token and batch.version==focusVersion and os.clock()-batch.time<=100,"Aperçu expiré. Aucune modification.")
+    plan=nil
+    for _,item in ipairs(batch.items) do
+        local p=item.object
+        assert(safePart(p) and p:GetFullName()==item.path and p.CFrame==item.oldFrame and p.Size==item.oldSize and p.Color==item.oldColor,
+            "Une pièce a changé depuis l’aperçu. Modification annulée.")
+    end
+    local updated={}
+    for _,item in ipairs(batch.items) do
+        local p=item.object
+        p.Size=item.size
+        p.CFrame=item.frame
+        p.Color=item.tint
+        table.insert(updated,describe(p,false))
+    end
+    return {updated=updated}
+end
+
 local handlers={}
+handlers.scene_context=context
+handlers.search_scene=search
+handlers.inspect_objects=inspect
+handlers.preview_selection=prepare
+handlers.edit_selection=applyPlan
 handlers.inspect_scene=scene
 handlers.audit_scene=function() return audit(workspace:FindFirstChild("VibeForge")) end
 handlers.studio_output=output
@@ -606,10 +896,12 @@ local function geometry(a,road)
 end
 handlers.create_road=function(a) return geometry(a,true) end
 handlers.create_building=function(a) return geometry(a,false) end
-local function execute(job)
+local function perform(job)
     local handler=handlers[job.action]
     if not handler then error("Action inconnue") end
-    if job.action=="inspect_scene" or job.action=="audit_scene" or job.action=="studio_output" then return handler(job.args) end
+    if job.action=="inspect_scene" or job.action=="audit_scene" or job.action=="studio_output"
+        or job.action=="scene_context" or job.action=="search_scene" or job.action=="inspect_objects"
+        or job.action=="preview_selection" then return handler(job.args) end
     if not allowWrites then error("Modifications désactivées") end
     if RunService:IsRunning() then error("Arrête le test Play avant toute modification") end
     local recording=ChangeHistoryService:TryBeginRecording("VibeForge_"..job.id,"VibeForge : "..job.action)
@@ -619,9 +911,27 @@ local function execute(job)
     if not ok then error(result) end
     return result
 end
+local actions={
+    scene_context="Contexte de la scène",search_scene="Recherche d’objets",inspect_objects="Inspection 3D",
+    preview_selection="Aperçu de la sélection",edit_selection="Correction de la sélection",
+    inspect_scene="Lecture de la scène",audit_scene="Contrôle géométrique",studio_output="Lecture des erreurs",
+    sync_script="Synchronisation du code",create_parts="Création de pièces",create_road="Création de route",
+    create_building="Création de bâtiment",create_animation="Animation",create_vfx="Effets",create_ui="Interface",
+    create_sound="Son",create_script="Script"
+}
+local function execute(job)
+    local label=actions[job.action] or "Action Studio"
+    panel.activity(label.."…")
+    local ok,result=pcall(perform,job)
+    if not ok then
+        panel.activity("Échec • "..label,true)
+        error(result)
+    end
+    panel.activity(os.date("%H:%M").."   "..label)
+    return result
+end
 -- One loop per edit window. Discovery sends no place details or sync key.
 local base="http://127.0.0.1:49173"
-local windowId=HttpService:GenerateGUID(false)
 local function post(route,body,token)
     return HttpService:RequestAsync({Url=base..route,Method="POST",
         Headers={["Content-Type"]="application/json",["X-VibeForge-Token"]=token},Body=body})
@@ -636,16 +946,17 @@ local function request(route,data)
 end
 local function resetLink()
     clearOutput()
+    resetContext()
     studioId=""
     allowWrites=false
-    writeButton.Text="Modifications : désactivées"
+    writeButton.Text="Autoriser les modifications"
 end
 local function disconnect()
     local previous=studioId
     active=false
     generation+=1
     resetLink()
-    connectButton.Text="Reprendre la connexion"
+    connectButton.Text="Reprendre"
     updateStatus("En pause pour cette scène")
     return previous
 end
@@ -655,7 +966,7 @@ local function pollOnce(ticket,discovered)
         if not res.Success or res.Body~="__VF_PROBE_REPLY__" then error("Serveur non reconnu") end
         if not active or generation~=ticket then return end
     end
-    local reply=request("/poll",{window=windowId,id=studioId,studio=game.Name.." · "..tostring(game.PlaceId),writes=allowWrites})
+    local reply=request("/poll",{window=windowId,protocol=3,pins=#pinned,id=studioId,studio=game.Name.." · "..tostring(game.PlaceId),writes=allowWrites})
     if not active or generation~=ticket then return end
     if reply.waiting then
         if studioId~="" then resetLink() end
@@ -697,7 +1008,7 @@ local function connect()
                 local err=string.lower(tostring(reason))
                 if err:find("permission") or err:find("denied") or err:find("not allowed") or err:find("disabled") then
                     disconnect()
-                    updateStatus("Autorise 127.0.0.1 pour Sync V2 dans les permissions des plugins, puis reprends la connexion.")
+                    updateStatus("Autorise 127.0.0.1 pour VibeForge dans les permissions des plugins, puis reprends la connexion.")
                     break
                 elseif err:find("non reconnu") or err:find("403") then
                     updateStatus("Vérifie le plugin dans les paramètres de VibeForge puis relance Studio.")
@@ -722,7 +1033,8 @@ end)
 writeButton.MouseButton1Click:Connect(function()
     if not active or studioId=="" then updateStatus("Attends la connexion à VibeForge.") return end
     allowWrites=not allowWrites
-    writeButton.Text=allowWrites and "Modifications : autorisées" or "Modifications : désactivées"
+    if not allowWrites then plan=nil end
+    updateStatus("Connecté")
 end)
 plugin.Unloading:Connect(disconnect)
 if RunService:IsEdit() then connect() end

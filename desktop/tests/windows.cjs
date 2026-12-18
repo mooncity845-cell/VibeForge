@@ -54,7 +54,7 @@ try {
     .split(/\r?\n/)
     .map((x) => JSON.parse(x).result);
   assert.equal(replies.length, requests.length);
-  assert.equal(replies[1].tools.length, 30);
+  assert.equal(replies[1].tools.length, 34);
   assert.match(replies[0].instructions, /RemoteEvent/);
   assert.ok(replies[1].tools.some((t) => t.name === "studio_output"));
   for (const reply of replies.slice(2, -1)) {

@@ -277,7 +277,7 @@ export function timelines({
       const st = status();
       if (!st.connected || !st.writes || !st.session)
         return notice(
-          "Connecte Sync V2 et autorise les modifications dans Studio.",
+          "Connecte la scène et autorise les modifications dans Studio.",
         );
       let key = saved("codeid:" + p);
       if (!key) {

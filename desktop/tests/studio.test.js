@@ -25,7 +25,7 @@ test("Sync V2 logs respect levels, filtering, cursor, buffer and disconnect", ()
     end}} end}
     local Enum={MessageType={MessageWarning=1,MessageError=2}}
     local studioId="session"
-    ${plugin.slice(plugin.indexOf("local events,sequence"), plugin.indexOf("local handlers={}"))}
+    ${plugin.slice(plugin.indexOf("local events,sequence"), plugin.indexOf("-- Session-local handles"))}
     captureOutput()
     sink("ignore",0)
     sink("welcome",1)
@@ -117,6 +117,9 @@ test("Reports handle empty Roblox tables and show candidate details", () => {
 test("Auto-link waits for the app, retries safely, resets writes and respects pause", () =>
   simulate(`
     local active,allowWrites,studioId,generation=false,false,"",0
+    local pinned={}
+    local windowId="abcdef"
+    local function resetContext() end
     local pending,logs,status
     local task={spawn=function(f)pending=coroutine.create(f)end,wait=coroutine.yield}
     local function step()
@@ -180,4 +183,68 @@ test("Auto-link waits for the app, retries safely, resets writes and respects pa
     assert(active and studioId=="ok")
     plugin.Unloading.callback()
     assert(not active and not logs)
+  `));
+
+test("pinned targets keep their identities, gate edits and recheck the full batch", () =>
+  simulate(`
+    local Vector3={new=function(x,y,z) return {X=x,Y=y,Z=z,Magnitude=math.sqrt(x*x+y*y+z*z)} end}
+    Vector3.zero=Vector3.new(0,0,0)
+    local mt={__mul=function(a) return a end}
+    local function frame(pos) return setmetatable({Position=pos,GetComponents=function() return 0 end},mt) end
+    mt.__add=function(a,b) return frame(Vector3.new(a.Position.X+b.X,a.Position.Y+b.Y,a.Position.Z+b.Z)) end
+    local CFrame={Angles=function() return {} end}
+    local Color3={fromHex=function(s) return {ToHex=function() return s:sub(2) end} end}
+    local game={PlaceId=202}
+    local RunService={IsEdit=function() return true end}
+    local HttpService={GenerateGUID=function() return "ticket" end}
+    local workspace={}
+    local function part(x)
+        local pos=Vector3.new(x,1,1)
+        return {Name="Door",ClassName="Part",Anchored=true,Material={Name="Metal"},Color=Color3.fromHex("#aaaaaa"),
+            CFrame=frame(pos),Position=pos,Size=Vector3.new(1,2,3),Orientation=Vector3.zero,
+            IsDescendantOf=function(_,w) return w==workspace end,IsA=function(_,k) return k=="Part" or k=="BasePart" end,
+            GetFullName=function() return "Workspace.Door" end,GetConnectedParts=function() return {} end,
+            GetChildren=function() return {} end}
+    end
+    local a,b,c=part(1),part(2),part(3)
+    function workspace:GetChildren() return {a,b,c} end
+    local studioId,pinned,focusVersion,allowWrites="session",{},0,false
+    local items={a,b}
+    local selection={Get=function() return items end}
+    local click
+    local panel={pin={MouseButton1Click={Connect=function(_,f) click=f end}},activity=function() end,targets=function() end}
+    ${plugin.slice(plugin.indexOf("local function vec("), plugin.indexOf("local function color("))}
+    ${plugin.slice(plugin.indexOf("local function shortPath("), plugin.indexOf("local function audit("))}
+    ${plugin.slice(plugin.indexOf("-- Session-local handles"), plugin.indexOf("local handlers={}"))}
+    local found=search({name="dooR",class="BasePart",limit=2})
+    assert(#found.items==2 and found.partial)
+    click()
+    items={c}
+    local ctx=context()
+    local x,y=ctx.selection[1].id,ctx.selection[2].id
+    assert(ctx.pinned and x~=y and found.items[1].id==x and inspect({ids={y,x}}).items[1].position[1]==2)
+    local request={session=ctx.session,focus=ctx.focus,changes={{id=x,offset={1,0,0}},{id=y,color="#bbbbbb"}}}
+    assert(not pcall(prepare,request))
+    allowWrites=true
+    b.Locked=true
+    assert(not pcall(prepare,request))
+    b.Locked=false
+    request.changes[2].id=ref(c)
+    assert(not pcall(prepare,request))
+    request.changes[2].id=y
+    local preview=prepare(request)
+    assert(preview.changes[1].position[2][1]==2 and a.CFrame.Position.X==1)
+    b.Size=Vector3.new(4,4,4)
+    assert(not pcall(applyPlan,preview) and a.CFrame.Position.X==1)
+    local ok=prepare(request)
+    assert(#applyPlan(ok).updated==2 and a.CFrame.Position.X==2 and b.Color:ToHex()=="bbbbbb")
+    assert(not pcall(applyPlan,ok))
+    local expired=prepare(request)
+    click()
+    assert(not pcall(applyPlan,expired) and not context().pinned)
+    items={a,b}
+    click()
+    assert(not pcall(prepare,request))
+    resetContext()
+    assert(not pcall(resolve,x))
   `));

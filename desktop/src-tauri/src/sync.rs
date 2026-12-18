@@ -125,6 +125,8 @@ struct State {
     id: String,
     studio: String,
     writes: bool,
+    protocol: u64,
+    pins: u64,
     jobs: VecDeque<Job>,
     busy: Option<Job>,
 }
@@ -139,7 +141,7 @@ impl State {
             .filter(|(_, w)| w.last.elapsed() < TIMEOUT)
             .map(|(id, w)| json!({"id":id,"name":w.name,"selected":id==&self.selected}))
             .collect::<Vec<_>>();
-        json!({"running":true,"connected":self.connected(),"writes":self.writes&&self.connected(),"studio":self.studio,"session":self.id,"windows":windows})
+        json!({"running":true,"connected":self.connected(),"writes":self.writes&&self.connected(),"studio":self.studio,"session":self.id,"windows":windows,"protocol":if self.connected(){self.protocol}else{0},"pinned":if self.connected(){self.pins}else{0}})
     }
     fn clear(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
@@ -285,6 +287,8 @@ impl State {
             .take(100)
             .collect();
         self.writes = data["writes"] == true;
+        self.protocol = data["protocol"].as_u64().unwrap_or_default();
+        self.pins = data["pins"].as_u64().unwrap_or_default().min(24);
         if self
             .busy
             .as_ref()
@@ -329,7 +333,14 @@ impl State {
 fn read_only(action: &str) -> bool {
     matches!(
         action,
-        "inspect_scene" | "audit_scene" | "studio_status" | "studio_output"
+        "inspect_scene"
+            | "audit_scene"
+            | "studio_status"
+            | "studio_output"
+            | "scene_context"
+            | "search_scene"
+            | "inspect_objects"
+            | "preview_selection"
     )
 }
 struct Pending {
@@ -385,11 +396,26 @@ fn decide(state: &Mutex<State>, id: &str, allow: bool) -> Result<()> {
 fn output_target(state: &Mutex<State>, session: &Value) -> Result<(u64, String)> {
     let st = state.lock().unwrap();
     if !st.connected() || session != &json!(st.id) {
-        return Err("Session Sync V2 différente ou déconnectée. Relis studio_status.".into());
+        return Err("Session VibeForge différente ou déconnectée. Relis studio_status.".into());
     }
     Ok((st.epoch, st.studio.clone()))
 }
 fn confirmed(state: &Mutex<State>, name: &str, args: Value) -> Result<Value> {
+    if name == "preview_selection" {
+        return Err("Aperçu réservé à VibeForge".into());
+    }
+    if matches!(
+        name,
+        "scene_context" | "search_scene" | "inspect_objects" | "edit_selection"
+    ) {
+        let st = state.lock().unwrap();
+        if !st.connected() {
+            return Err("Ouvre la scène dans Studio.".into());
+        }
+        if st.protocol < 3 {
+            return Err("Relance Studio pour charger le nouveau plugin VibeForge.".into());
+        }
+    }
     if matches!(name, "check_luau" | "preview_model") {
         let id = key();
         let (tx, rx) = mpsc::channel();
@@ -456,7 +482,7 @@ fn confirmed(state: &Mutex<State>, name: &str, args: Value) -> Result<Value> {
                 let v = enqueue(state, "studio_output", json!({"mark":true}), Some(epoch))?;
                 Some((
                     epoch,
-                    v["cursor"].as_u64().ok_or("Actualise le plugin Sync V2")?,
+                    v["cursor"].as_u64().ok_or("Actualise le plugin VibeForge")?,
                 ))
             } else {
                 None
@@ -502,16 +528,38 @@ fn confirmed(state: &Mutex<State>, name: &str, args: Value) -> Result<Value> {
             }
             (st.id.clone(), st.studio.clone(), st.epoch)
         };
+        let (display, payload) = if name == "edit_selection" {
+            if args["session"] != id {
+                return Err("Relis la sélection dans la scène actuelle.".into());
+            }
+            let preview = enqueue(state, "preview_selection", args, Some(epoch))?;
+            let token = preview["token"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or("Aperçu expiré")?;
+            if !preview["changes"]
+                .as_array()
+                .is_some_and(|v| (1..=24).contains(&v.len()))
+            {
+                return Err("Aperçu incomplet".into());
+            }
+            (
+                json!({"changes":preview["changes"]}),
+                json!({"token":token}),
+            )
+        } else {
+            (args.clone(), args)
+        };
         approve(
             state,
-            json!({"action":"studio","title":name,"target":scene,"args":args}),
+            json!({"action":"studio","title":name,"target":scene,"args":display}),
         )?;
         let st = state.lock().unwrap();
         if st.id != id || st.studio != scene || st.epoch != epoch {
             return Err("La scène a changé.".into());
         }
         drop(st);
-        return enqueue(state, name, args, Some(epoch));
+        return enqueue(state, name, payload, Some(epoch));
     }
     enqueue(state, name, args, None)
 }
@@ -541,6 +589,11 @@ fn enqueue(state: &Mutex<State>, name: &str, args: Value, epoch: Option<u64>) ->
                 | "create_sound"
                 | "create_script"
                 | "sync_script"
+                | "scene_context"
+                | "search_scene"
+                | "inspect_objects"
+                | "preview_selection"
+                | "edit_selection"
                 | "inspect_scene"
                 | "audit_scene"
                 | "studio_output"
@@ -918,6 +971,71 @@ mod tests {
             assert_eq!(result.join().unwrap().unwrap()["cursor"], 4);
         }
     }
+    #[test]
+    fn pinned_edit_needs_real_preview_and_user_consent() {
+        let st = Arc::new(Mutex::new(State::default()));
+        st.lock()
+            .unwrap()
+            .poll(json!({"id":"a","writes":true}))
+            .unwrap();
+        assert!(confirmed(&st, "scene_context", json!({})).is_err());
+        let poll = json!({"id":"a","writes":true,"protocol":3,"pins":1});
+        st.lock().unwrap().poll(poll.clone()).unwrap();
+        assert_eq!(st.lock().unwrap().status()["pinned"], 1);
+        assert!(confirmed(&st, "preview_selection", json!({})).is_err());
+        assert!(confirmed(&st, "edit_selection", json!({"session":"b"})).is_err());
+        let next_job = || {
+            for _ in 0..200 {
+                let j = st.lock().unwrap().poll(poll.clone()).unwrap();
+                if j["job"].is_object() {
+                    return j["job"].clone();
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            panic!("job attendu")
+        };
+        for allow in [false, true] {
+            let other = st.clone();
+            let waiter = thread::spawn(move || {
+                confirmed(
+                    &other,
+                    "edit_selection",
+                    json!({"session":"a","focus":1,"changes":[{"id":"a/1","yaw":30}]}),
+                )
+            });
+            let preview = next_job();
+            assert_eq!(preview["action"], "preview_selection");
+            assert!(st.lock().unwrap().pending.is_none());
+            let changes = json!([{"id":"a/1","path":"Workspace.Door","yaw":30}]);
+            st.lock().unwrap().finish(json!({"studioId":"a","id":preview["id"],"ok":true,"result":{"token":"ticket","changes":changes}})).unwrap();
+            let request = (0..200)
+                .find_map(|_| {
+                    if let Some(p) = &st.lock().unwrap().pending {
+                        assert_eq!(p.details["args"], json!({"changes":changes}));
+                        return Some(p.id.clone());
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                    None
+                })
+                .unwrap();
+            assert!(st.lock().unwrap().jobs.is_empty());
+            decide(&st, &request, allow).unwrap();
+            if !allow {
+                assert!(waiter.join().unwrap().is_err());
+                assert!(st.lock().unwrap().jobs.is_empty());
+                continue;
+            }
+            let job = next_job();
+            assert_eq!(job["action"], "edit_selection");
+            assert_eq!(job["args"], json!({"token":"ticket"}));
+            st.lock()
+                .unwrap()
+                .finish(json!({"studioId":"a","id":job["id"],"ok":true,"result":"done"}))
+                .unwrap();
+            assert_eq!(waiter.join().unwrap().unwrap(), "done");
+        }
+    }
+
     #[test]
     fn gated_writes_and_matching_ack() {
         let st = Arc::new(Mutex::new(State::default()));

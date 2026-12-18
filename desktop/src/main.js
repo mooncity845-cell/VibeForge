@@ -333,7 +333,7 @@ async function linkProfile(web) {
   profileBadge();
   show(
     "Compte Roblox",
-    `<div id="pairing" class="accountIntro"><div class="heroicon spinning">${icon("RefreshCw", 22)}</div><h2>${web ? "Autorisation en attente" : "Associer via Studio"}</h2><p>${web ? "Vérifie le nom de l’application et les accès sur le site officiel de Roblox." : "Dans Roblox Studio, ouvre une scène, puis choisis Plugins → Sync V2 → Associer mon profil. Autorise la requête locale si Studio te le demande."}</p><p>${web ? "Reviens ici après la connexion." : "Relance Studio si le bouton manque. Seuls ton identifiant, ton pseudo et ton avatar seront utilisés."}</p><button class="secondary wide" data-do="dismiss">Annuler</button></div>`,
+    `<div id="pairing" class="accountIntro"><div class="heroicon spinning">${icon("RefreshCw", 22)}</div><h2>${web ? "Autorisation en attente" : "Associer via Studio"}</h2><p>${web ? "Vérifie le nom de l’application et les accès sur le site officiel de Roblox." : "Dans Roblox Studio, ouvre une scène, puis choisis Plugins → VibeForge → Lier mon profil. Autorise la requête locale si Studio te le demande."}</p><p>${web ? "Reviens ici après la connexion." : "Relance Studio si le bouton manque. Seuls ton identifiant, ton pseudo et ton avatar seront utilisés."}</p><button class="secondary wide" data-do="dismiss">Annuler</button></div>`,
   );
   try {
     const next = await invoke("link_profile", { web, clientId, read, upload });
@@ -363,6 +363,39 @@ approval.id = "approval";
 document.body.append(approval);
 let requestId = "",
   answered = "";
+function selectionPreview(changes) {
+  function describe(value) {
+    return Array.isArray(value)
+      ? value.map((n) => Number(Number(n).toFixed(4))).join(", ")
+      : String(value);
+  }
+  return (
+    '<section class="selectionPreview">' +
+    changes
+      .map((c) => {
+        const rows = [
+          ["Position", c.position],
+          ["Taille", c.size],
+          ["Couleur", c.color],
+        ]
+          .filter(
+            ([, values]) =>
+              JSON.stringify(values[0]) !== JSON.stringify(values[1]),
+          )
+          .map(
+            ([label, values]) =>
+              `<div>${label} · ${esc(describe(values[0]))} → <b>${esc(describe(values[1]))}</b></div>`,
+          );
+        if (c.yaw)
+          rows.push(
+            `<div>Rotation locale Y · <b>${esc(String(c.yaw))}°</b></div>`,
+          );
+        return `<article><strong>${esc(c.path)}</strong> <small>n° ${esc(c.id.split("/").pop())}</small>${rows.join("") || "<div>Valeurs inchangées à l’affichage</div>"}</article>`;
+      })
+      .join("") +
+    "</section>"
+  );
+}
 function confirmPending() {
   const p = connected.pending;
   if (!p || answered === p.id) {
@@ -377,27 +410,32 @@ function confirmPending() {
     native = d.action === "native",
     logs = native && d.title === "studio_output",
     studio = d.action === "studio" || native,
+    selectionEdit = d.action === "studio" && d.title === "edit_selection",
     code = d.action === "studio" && d.title === "sync_script",
     reading = d.action === "read";
-  const label = logs
-    ? "Partager les erreurs de Studio ?"
-    : native
-      ? d.title === "playtest"
-        ? "Autoriser ce scénario de test ?"
-        : "Autoriser cet outil Studio ?"
-      : code
-        ? "Synchroniser ce fichier ?"
-        : studio
-          ? "Modifier cette scène ?"
-          : reading
-            ? "Autoriser la lecture ?"
-            : "Envoyer sur Roblox ?";
-  const details = code
-    ? `<p>${esc(d.args.projectName)} · ${esc(d.args.path)}</p><pre>${esc(d.args.source)}</pre>`
-    : studio
-      ? `<details><summary>Voir les paramètres</summary><pre>${esc(JSON.stringify(d.args, null, 2))}</pre></details>`
-      : `<p class="filePath">${esc(d.path)}</p>`;
-  approval.innerHTML = `<h2>${label}</h2><p>${studio ? "Scène" : "Compte"} · <b>${esc(d.target)}</b></p><strong dir="auto">${esc(d.title)}</strong>${d.bytes ? `<p>${esc(d.kind)} · ${(d.bytes / 1024).toFixed(1)} Ko</p>` : ""}${details}<p>${logs ? "L’agent recevra les erreurs et avertissements de cette connexion. Ils peuvent contenir des informations privées." : native ? (d.title === "playtest" ? (d.outputScene ? `Le test lira aussi les nouvelles erreurs et alertes de Sync V2 dans « ${esc(d.outputScene)} ». Vérifie que c’est la même scène. ` : "") + "Ce test peut simuler les commandes indiquées. Il lit aussi la console. L’agent recevra les résultats et les captures demandées. Vérifie la scène et les étapes." : "L’outil pourra modifier le jeu ou transmettre son résultat à l’agent. Les générations peuvent consommer ton quota.") : code ? "Les scripts client et serveur pourront s’exécuter pendant la prochaine partie." : studio ? "Cette action modifiera la scène ouverte dans Studio." : reading ? "L’agent recevra les informations renvoyées par Roblox." : "Le fichier sera envoyé sur le compte indiqué. Les limites et la modération Roblox s’appliquent."}</p><div class="line"><button autofocus class="secondary" id="deny">Refuser</button><button class="primary" id="accept">${native ? "Autoriser" : reading ? "Lire" : studio ? "Modifier" : "Envoyer"} une fois</button></div>`;
+  const label = selectionEdit
+    ? "Modifier la sélection épinglée ?"
+    : logs
+      ? "Partager les erreurs de Studio ?"
+      : native
+        ? d.title === "playtest"
+          ? "Autoriser ce scénario de test ?"
+          : "Autoriser cet outil Studio ?"
+        : code
+          ? "Synchroniser ce fichier ?"
+          : studio
+            ? "Modifier cette scène ?"
+            : reading
+              ? "Autoriser la lecture ?"
+              : "Envoyer sur Roblox ?";
+  const details = selectionEdit
+    ? selectionPreview(d.args.changes)
+    : code
+      ? `<p>${esc(d.args.projectName)} · ${esc(d.args.path)}</p><pre>${esc(d.args.source)}</pre>`
+      : studio
+        ? `<details><summary>Voir les paramètres</summary><pre>${esc(JSON.stringify(d.args, null, 2))}</pre></details>`
+        : `<p class="filePath">${esc(d.path)}</p>`;
+  approval.innerHTML = `<h2>${label}</h2><p>${studio ? "Scène" : "Compte"} · <b>${esc(d.target)}</b></p><strong dir="auto">${selectionEdit ? "Aperçu en studs" : esc(d.title)}</strong>${d.bytes ? `<p>${esc(d.kind)} · ${(d.bytes / 1024).toFixed(1)} Ko</p>` : ""}${details}<p>${logs ? "L’agent recevra les erreurs et avertissements de cette connexion. Ils peuvent contenir des informations privées." : native ? (d.title === "playtest" ? (d.outputScene ? `Le test lira aussi les nouvelles erreurs et alertes de VibeForge dans « ${esc(d.outputScene)} ». Vérifie que c’est la même scène. ` : "") + "Ce test peut simuler les commandes indiquées. Il lit aussi la console. L’agent recevra les résultats et les captures demandées. Vérifie la scène et les étapes." : "L’outil pourra modifier le jeu ou transmettre son résultat à l’agent. Les générations peuvent consommer ton quota.") : code ? "Les scripts client et serveur pourront s’exécuter pendant la prochaine partie." : selectionEdit ? "Seules ces pièces seront modifiées. Toute différence avec l’aperçu annule la demande." : studio ? "Cette action modifiera la scène ouverte dans Studio." : reading ? "L’agent recevra les informations renvoyées par Roblox." : "Le fichier sera envoyé sur le compte indiqué. Les limites et la modération Roblox s’appliquent."}</p><div class="line"><button autofocus class="secondary" id="deny">Refuser</button><button class="primary" id="accept">${native ? "Autoriser" : reading ? "Lire" : studio ? "Modifier" : "Envoyer"} une fois</button></div>`;
   const answer = async (allow) => {
     if (requestId !== p.id) return;
     answered = p.id;
@@ -618,12 +656,17 @@ function connectionInfo() {
   const { running, connected: live, writes, windows = [] } = connected;
   const choosing =
     windows.length > 1 && !live && !windows.some((w) => w.selected);
+  if (live && connected.protocol !== undefined && connected.protocol < 3)
+    return [
+      connected.studio || "Studio",
+      "Ancien plugin actif. Enregistre ton travail et relance Studio pour activer les outils IA.",
+    ];
   if (live)
     return [
       connected.studio || "Studio connecté",
       writes
         ? "Modifications autorisées. Chaque envoi reste soumis à ton accord."
-        : "Lecture seule. Pour modifier la scène, ouvre Plugins → Sync V2 dans Studio.",
+        : "Lecture seule. Pour modifier la scène, ouvre Plugins → VibeForge dans Studio.",
     ];
   if (serverError) return ["Connexion indisponible", serverError];
   if (!running)
@@ -634,7 +677,7 @@ function connectionInfo() {
   if (choosing)
     return [
       "Choisis une scène",
-      "Plusieurs scènes sont ouvertes. Le code à six caractères apparaît dans Sync V2.",
+      "Plusieurs scènes sont ouvertes. Le code à six caractères apparaît dans VibeForge.",
     ];
   if (windows.length)
     return [
@@ -648,7 +691,7 @@ function connectionInfo() {
       "En attente de la scène",
       plugin.includes("relance")
         ? "Le plugin vient de changer. Enregistre ton travail et relance Studio."
-        : "Ouvre une scène en mode édition. Autorise 127.0.0.1 si Studio le demande. Si Sync V2 est en pause, clique sur Reprendre.",
+        : "Ouvre une scène en mode édition. Autorise 127.0.0.1 si Studio le demande. Si le plugin est en pause, clique sur Reprendre.",
     ];
   return [
     "Prêt pour Studio",
@@ -948,12 +991,27 @@ async function verifyPlugin() {
   }
   updateStatus();
 }
+function pluginState() {
+  if (connected.connected) {
+    if (connected.protocol < 3) return "Relance Studio";
+    if (connected.pinned > 0)
+      return connected.pinned === 1
+        ? "1 cible épinglée"
+        : connected.pinned + " cibles épinglées";
+    return connected.writes ? "Modifications autorisées" : "Lecture seule";
+  }
+  if (!pluginOK) return plugin || "Vérification…";
+  if (connected.windows?.length) return "Scène détectée";
+  if (!connected.running) return "En pause";
+  if (studioOpen && plugin.includes("relance")) return "Relance Studio";
+  return studioOpen ? "En attente de la scène" : "Prêt pour Studio";
+}
 function setup() {
   $("#other").innerHTML = `<div class="setup">
   <div class="stepbar" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
   <small>Configuration de VibeForge</small>
   <div class="heroicon" id="checkIcon"></div><h1 id="checkTitle"></h1>
-  <p>Sync V2 s’installe automatiquement et démarre en lecture seule. Tu peux suspendre la connexion dans les paramètres.</p>
+  <p>Le plugin s’installe automatiquement et démarre en lecture seule. Tu peux suspendre la connexion dans les paramètres.</p>
   <div class="checklist" aria-live="polite"></div>
   <div class="line"><button data-do="refresh" class="secondary">${icon("RefreshCw", 14)} Revérifier</button><button class="primary" data-do="done">Continuer ${icon("ArrowRight", 15)}</button></div>
   </div>`;
@@ -984,7 +1042,7 @@ function paintChecks() {
           : "Non trouvé · facultatif"),
       mcpOK,
     ],
-    ["Plugin Sync V2", plugin || "Vérification…", pluginOK],
+    ["Plugin VibeForge", pluginState(), pluginOK],
     [
       "Assistants locaux",
       agents.join(", ") || "Aucun CLI détecté dans le PATH",
@@ -1033,7 +1091,7 @@ async function refresh() {
     }
     if (page === "home")
       notice(
-        "Détection terminée · " + (pluginOK ? "Sync V2 installé" : plugin),
+        "Détection terminée · " + (pluginOK ? "Plugin VibeForge prêt" : plugin),
       );
   } finally {
     diagnosing = false;
@@ -1059,7 +1117,7 @@ function settings(tab = "agents") {
   const out = $(".options");
   if (tab === "updates") return updater.page(out);
   if (tab === "studio") {
-    out.innerHTML = `<h1>Roblox Studio</h1><p>Le diagnostic MCP vérifie les outils annoncés par Studio. Sync V2 assure la liaison avec tes agents.</p><div class="checks"><div>Installation <span>${installation.installed ? "Détectée" : "Non détectée"}</span></div><div>Studio MCP<span>${esc(mcpNote || (installation.mcp ? "Présent" : "Non détecté"))}</span></div><div>Plugin Sync V2<span>${esc(plugin)}</span></div></div><label class="control autoUpdates"><input type="checkbox" id="autoStudio" ${automatic() ? "checked" : ""}> Connexion automatique à Studio</label><p>Sync V2 s’installe au démarrage. Ouvre ta scène et autorise la connexion locale si Studio le demande. Relance Studio après un changement du plugin.</p><div class="line"><button class="secondary" data-do="repair">${icon("Layers", 14)} Installer ou vérifier le plugin</button></div><div class="line"><button class="secondary" data-do="setup">${icon("RefreshCw", 14)} Diagnostic complet</button><button class="primary" data-page="game">Gérer la connexion</button><button data-do="account">Compte Roblox</button></div>`;
+    out.innerHTML = `<h1>Roblox Studio</h1><p>Le diagnostic MCP vérifie les outils annoncés par Studio. Le plugin relie la scène à tes agents.</p><div class="checks"><div>Installation <span>${installation.installed ? "Détectée" : "Non détectée"}</span></div><div>Studio MCP<span>${esc(mcpNote || (installation.mcp ? "Présent" : "Non détecté"))}</span></div><div>Plugin VibeForge<span id="settingsPlugin">${esc(pluginState())}</span></div></div><label class="control autoUpdates"><input type="checkbox" id="autoStudio" ${automatic() ? "checked" : ""}> Connexion automatique à Studio</label><p>Le plugin s’installe au démarrage. Ouvre ta scène et autorise la connexion locale si Studio le demande. Relance Studio après un changement du plugin.</p><div class="line"><button class="secondary" data-do="repair">${icon("Layers", 14)} Installer ou vérifier le plugin</button></div><div class="line"><button class="secondary" data-do="setup">${icon("RefreshCw", 14)} Diagnostic complet</button><button class="primary" data-page="game">Gérer la connexion</button><button data-do="account">Compte Roblox</button></div>`;
     const checkbox = $("#autoStudio");
     checkbox.onchange = async () => {
       const wanted = checkbox.checked;
@@ -1222,6 +1280,7 @@ function updateStatus() {
   $(".sync span").textContent = label;
   sync.classList.toggle("online", !!live);
   sync.classList.toggle("waiting", !!running && !live);
+  if ($("#settingsPlugin")) $("#settingsPlugin").textContent = pluginState();
   if ($("#server")) {
     $("#server").textContent = running
       ? "Mettre en pause"
@@ -1239,12 +1298,12 @@ function updateStatus() {
     $("#liveName").textContent = info;
     sceneChoices();
     $("#detected").textContent =
-      live || studioOpen
+      live || studioOpen || connected.windows?.length
         ? "Ouvert"
         : studioOpen === false
           ? "Non détecté"
           : "Détection indisponible";
-    $("#pluginInfo").textContent = plugin || "Vérification…";
+    $("#pluginInfo").textContent = pluginState();
     $("#bridge").textContent = live
       ? "Connecté"
       : running
@@ -1298,7 +1357,7 @@ function game() {
     `${!project ? '<button class="backHome" data-do="home">← Accueil</button>' : ""}<div class="game"><div id="statusOrb">${icon("Gamepad2", 32)}</div><h1 id="liveLabel"></h1><p id="liveName"></p>
  <div id="sceneChoices" hidden></div><button id="server" class="secondary"></button><div class="checks">
  <div>${icon("Gamepad2")} Roblox Studio <span id="detected"></span></div>
- <div>${icon("Layers")} Plugin Sync V2 <span id="pluginInfo"></span><button class="icon" title="Vérifier le plugin" data-do="repair">${icon("RefreshCw", 14)}</button></div>
+ <div>${icon("Layers")} Plugin VibeForge <span id="pluginInfo"></span><button class="icon" title="Vérifier le plugin" data-do="repair">${icon("RefreshCw", 14)}</button></div>
  <div>${icon("Radio")} Serveur local <span id="bridge"></span></div>
  </div><div id="actions" class="line"><button class="secondary" data-inspect="inspect_scene">${icon("Layers")} Lire la scène</button><button class="secondary" data-inspect="audit_scene">${icon("Check")} Vérifier les objets</button><button class="secondary" data-inspect="studio_output">Erreurs Studio</button></div><pre id="report" hidden></pre><p class="caution">Tous les agents ouverts partagent la scène connectée.</p></div>`;
   updateStatus();

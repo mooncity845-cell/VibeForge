@@ -1896,3 +1896,29 @@ footer .version {
   opacity: 1;
   background: #192b28;
 }
+
+.selectionPreview {
+  max-height: 34vh;
+  overflow-y: auto;
+  margin-top: 12px;
+}
+.selectionPreview article {
+  padding: 12px;
+  background: #1b1c24;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.65;
+  font-variant-numeric: tabular-nums;
+}
+.selectionPreview small,
+.selectionPreview article div {
+  color: var(--muted);
+}
+.selectionPreview b {
+  color: var(--mint);
+}
+.selectionPreview article + article {
+  margin-top: 8px;
+}
