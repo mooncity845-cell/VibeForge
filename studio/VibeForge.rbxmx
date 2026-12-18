@@ -28,13 +28,18 @@ local function action(txt,order)
     return create("TextButton",{Text=txt,TextColor3=theme.text,BackgroundColor3=theme.input,BorderSizePixel=0,Font=Enum.Font.GothamMedium,TextSize=13,Size=UDim2.new(1,0,0,36),LayoutOrder=order},frame)
 end
 label("Connexion locale sécurisée",27,1)
-label("Copie l’adresse et le code affichés dans VibeForge. Autorise l’accès HTTP si Studio le demande.",58,2)
+label("Premier jumelage : copie le port et le code. Ensuite, connexion automatique. Autorise HTTP si demandé.",58,2)
 local portInput = input("Port, ex. 51234",3)
 local tokenInput = input("Code de jumelage",4)
 local connectButton = action("Connecter",5)
 local writeButton = action("Modifications : désactivées",6)
 local statusLabel = label("Hors ligne",65,7)
 local active = false
+local connected = false
+local savedPort = plugin:GetSetting("VibeForgePort")
+local savedToken = plugin:GetSetting("VibeForgeToken")
+portInput.Text = type(savedPort)=="string" and savedPort or ""
+tokenInput.Text = type(savedToken)=="string" and savedToken or ""
 local allowWrites = false
 local studioId = HttpService:GenerateGUID(false)
 local generation = 0
@@ -222,6 +227,7 @@ local function execute(job)
 end
 local function disconnect()
     active=false
+    connected=false
     generation+=1
     allowWrites=false
     connectButton.Text="Connecter"
@@ -253,6 +259,10 @@ local function connect()
             if not active or generation~=thisGeneration then break end
             if ok then
                 failures=0
+                connected=true
+                connectButton.Text="Déconnecter"
+                if plugin:GetSetting("VibeForgePort")~=tostring(port) then plugin:SetSetting("VibeForgePort",tostring(port)) end
+                if plugin:GetSetting("VibeForgeToken")~=token then plugin:SetSetting("VibeForgeToken",token) end
                 updateStatus(allowWrites and "Connecté • modifications autorisées" or "Connecté • lecture seule")
                 local job=reply.job
                 if job and job.id then
@@ -262,8 +272,18 @@ local function connect()
                 end
             else
                 failures+=1
-                updateStatus("Connexion : "..tostring(reply):sub(1,130))
-                if failures>=5 then disconnect();updateStatus("Connexion échouée. Vérifie le port, le code et l’autorisation HTTP.");break end
+                connected=false
+                allowWrites=false
+                writeButton.Text="Modifications : désactivées"
+                local message=tostring(reply)
+                if message:find("HTTP 403",1,true) then
+                    disconnect()
+                    connectButton.Text="Reprendre"
+                    updateStatus("Code refusé. Copie le nouveau code de VibeForge.")
+                    break
+                end
+                updateStatus("Reconnexion automatique. Autorise HTTP si Studio le demande. "..message:sub(1,100))
+                task.wait(math.min(2^math.min(failures,5),30))
             end
             task.wait(0.6)
         end
@@ -272,9 +292,10 @@ end
 button.Click:Connect(function() widget.Enabled=not widget.Enabled end)
 connectButton.MouseButton1Click:Connect(connect)
 writeButton.MouseButton1Click:Connect(function()
-    if not active then updateStatus("Connecte d’abord VibeForge") return end
+    if not connected then updateStatus("Connecte d’abord VibeForge") return end
     allowWrites=not allowWrites
     writeButton.Text=allowWrites and "Modifications : autorisées" or "Modifications : désactivées"
 end)
 plugin.Unloading:Connect(disconnect)
+if portInput.Text~="" and tokenInput.Text~="" then task.defer(connect) end
 ]]></ProtectedString></Properties></Item></roblox>

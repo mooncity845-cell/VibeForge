@@ -80,7 +80,15 @@ if(!app.requestSingleInstanceLock()){app.quit();}
 else app.whenReady().then(async()=>{
  configFile=path.join(app.getPath('userData'),'config.json');
  try{config={...config,...JSON.parse(await fsp.readFile(configFile,'utf8'))};}catch{}
- bridge=createBridge({onActivity:event=>send({type:'tool',...event})});port=await bridge.start();
+ const pairingFile=path.join(app.getPath('userData'),'studio-pairing.json');
+ let pairing={};
+ try{pairing=JSON.parse(await fsp.readFile(pairingFile,'utf8'));}catch{}
+ const preferred=Number.isInteger(pairing.port)&&pairing.port>=1024&&pairing.port<=65535?pairing.port:0;
+ const options={pairingToken:pairing.token,onActivity:event=>send({type:'tool',...event})};
+ bridge=createBridge({...options,port:preferred});
+ try{port=await bridge.start();}catch(e){if(e.code!=='EADDRINUSE')throw e;bridge=createBridge(options);port=await bridge.start();}
+ await fsp.mkdir(path.dirname(pairingFile),{recursive:true});
+ await fsp.writeFile(pairingFile,JSON.stringify({port,token:bridge.pluginToken}),{mode:0o600});
  statePath=path.join(app.getPath('userData'),'bridge.json');await fsp.mkdir(path.dirname(statePath),{recursive:true});await fsp.writeFile(statePath,JSON.stringify({port,token:bridge.agentToken}),{mode:0o600});
  mcp={command:process.execPath,script:asset('core','mcp.cjs'),state:statePath,env:{ELECTRON_RUN_AS_NODE:'1'}};
  session.defaultSession.setPermissionRequestHandler((_wc,_perm,callback)=>callback(false));
