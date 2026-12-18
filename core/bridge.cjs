@@ -12,10 +12,10 @@ function normalizeParts(a){
     return {name:String(p.name||'Part').slice(0,70),position:vec(p.position),size,color,rotation:vec(p.rotation,[0,0,0],360),material:String(p.material||'SmoothPlastic'),shape:String(p.shape||'Block'),transparency:number(p.transparency,0,1,0),collidable:p.collidable!==false};
   })};
 }
-function createBridge({port=0, onActivity=()=>{}, timeoutMs=15000}={}){
-  const pluginToken=randomBytes(24).toString('hex'), agentToken=randomBytes(32).toString('hex');
+function createBridge({port=0, onActivity=()=>{}, timeoutMs=15000, pairingToken}={}){
+  const pluginToken=typeof pairingToken==='string'&&/^[a-f0-9]{48}$/.test(pairingToken)?pairingToken:randomBytes(24).toString('hex'), agentToken=randomBytes(32).toString('hex');
   let lastSeen=0, studio='', studioId='', writes=false, pending=[], executions=new Map();
-  const status=()=>({connected:Date.now()-lastSeen<5000,studio,writeEnabled:writes,queued:pending.length});
+  const status=()=>({connected:Date.now()-lastSeen<5000,studio,writeEnabled:Date.now()-lastSeen<5000&&writes,queued:pending.length});
   const send=(res,code,data)=>{if(res.destroyed)return;res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(data));};
   async function body(req){let chunks=[],size=0;for await(const chunk of req){size+=chunk.length;if(size>512000)throw Error('Requête trop grande');chunks.push(chunk);}return JSON.parse(Buffer.concat(chunks).toString()||'{}');}
   async function execute(name,args={}){
