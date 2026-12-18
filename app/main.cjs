@@ -49,32 +49,6 @@ async function configureMcp(id){
   await runCommand(launch,args,config.project);return 'MCP Grok configuré pour le projet.';
  }
 }
-async function refreshInstalledPlugin(){
- if(!app.isPackaged||process.platform!=='win32'||!process.env.LOCALAPPDATA)return;
- const target=path.join(process.env.LOCALAPPDATA,'Roblox','Plugins','VibeForge.rbxmx');
- try{await fsp.access(target);}catch{return;}
- const source=asset('studio','VibeForge.rbxmx');
- const next=await fsp.readFile(source);
- if((await fsp.readFile(target)).equals(next))return;
- await fsp.writeFile(target+'.vf-tmp',next);
- await fsp.rename(target+'.vf-tmp',target);
- send({type:'plugin-update',message:'Plugin mis à jour. Redémarre Roblox Studio.'});
-}
-function startUpdates(){
- if(!app.isPackaged||process.platform!=='win32'||process.env.PORTABLE_EXECUTABLE_FILE)return;
- const {autoUpdater}=require('electron-updater');
- autoUpdater.autoDownload=true;
- autoUpdater.autoInstallOnAppQuit=true;
- autoUpdater.on('error',e=>console.warn('VibeForge update:',e.message));
- autoUpdater.on('update-downloaded',async()=>{
-  if(!window||window.isDestroyed())return;
-  const r=await dialog.showMessageBox(window,{type:'info',buttons:['Plus tard','Redémarrer'],defaultId:0,cancelId:0,message:'Mise à jour VibeForge prête',detail:'Enregistre ton travail avant de redémarrer. Le plugin sera actualisé au prochain lancement.'});
-  if(r.response===1&&!active)autoUpdater.quitAndInstall();
- });
- const check=()=>autoUpdater.checkForUpdates().catch(e=>console.warn('VibeForge update:',e.message));
- check();
- const timer=setInterval(check,6*60*60*1000);timer.unref();
-}
 function setupHandlers(){
  register('boot',()=>({config,providers:detectAll(config.overrides),tools,version:app.getVersion(),bridge:{port,token:bridge.pluginToken,...bridge.status()}}));
  register('detect',()=>detectAll(config.overrides));
@@ -122,8 +96,6 @@ else app.whenReady().then(async()=>{
  window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
  window.webContents.on('will-navigate',e=>e.preventDefault());
  setupHandlers();await window.loadFile(path.join(__dirname,'index.html'));
- await refreshInstalledPlugin().catch(e=>console.warn('Plugin update:',e.message));
- startUpdates();
  if(process.env.VIBEFORGE_UI_SMOKE==='1'){
   try {
    await new Promise(resolve=>setTimeout(resolve,1400));
