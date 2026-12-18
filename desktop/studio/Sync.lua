@@ -1006,9 +1006,7 @@ local function connect()
                 resetLink()
                 local err=string.lower(tostring(reason))
                 if err:find("permission") or err:find("denied") or err:find("not allowed") or err:find("disabled") then
-                    disconnect()
-                    updateStatus("Autorise 127.0.0.1 pour VibeForge dans les permissions des plugins, puis reprends la connexion.")
-                    break
+                    updateStatus("Accès HTTP local bloqué. Autorise la demande de Studio si elle apparaît. Nouvelle tentative automatique.")
                 elseif err:find("non reconnu") or err:find("403") then
                     updateStatus("Vérifie le plugin dans les paramètres de VibeForge puis relance Studio.")
                 else
