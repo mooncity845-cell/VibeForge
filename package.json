@@ -1,6 +1,6 @@
 {
   "name": "vibeforge",
-  "version": "0.1.1",
+  "version": "0.1.0",
   "description": "Un atelier IA local pour Roblox Studio",
   "author": "VibeForge",
   "private": true,
@@ -17,48 +17,14 @@
   "build": {
     "appId": "com.vibeforge.desktop",
     "productName": "VibeForge",
-    "directories": {
-      "output": "dist"
-    },
-    "files": [
-      "app/**/*",
-      "core/**/*",
-      "package.json"
-    ],
+    "directories": { "output": "dist" },
+    "files": ["app/**/*", "core/**/*", "package.json"],
     "extraResources": [
-      {
-        "from": "core",
-        "to": "core"
-      },
-      {
-        "from": "studio",
-        "to": "studio"
-      }
+      { "from": "core", "to": "core" },
+      { "from": "studio", "to": "studio" }
     ],
-    "win": {
-      "target": [
-        "nsis",
-        "portable"
-      ],
-      "artifactName": "VibeForge-${version}-${arch}.${ext}"
-    },
-    "nsis": {
-      "artifactName": "VibeForge-Setup-${version}-${arch}.exe",
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true
-    },
-    "portable": {
-      "artifactName": "VibeForge-Portable-${version}-${arch}.exe"
-    },
-    "publish": [
-      {
-        "provider": "github",
-        "owner": "mooncity845-cell",
-        "repo": "VibeForge"
-      }
-    ]
-  },
-  "dependencies": {
-    "electron-updater": "^6.6.2"
+    "win": { "target": ["nsis", "portable"], "artifactName": "VibeForge-${version}-${arch}.${ext}" },
+    "nsis": { "artifactName": "VibeForge-Setup-${version}-${arch}.exe", "oneClick": false, "allowToChangeInstallationDirectory": true },
+    "portable": { "artifactName": "VibeForge-Portable-${version}-${arch}.exe" }
   }
 }
