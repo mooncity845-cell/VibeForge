@@ -114,6 +114,13 @@ test("Reports handle empty Roblox tables and show candidate details", () => {
     /Sans appui détecté · Door/,
   );
 });
+test("Studio uses localhost for both the bridge and the profile handshake", () => {
+  assert.ok(plugin.includes('"http://localhost:49174/"'));
+  assert.ok(plugin.includes('"http://localhost:49173"'));
+  assert.ok(!plugin.includes("http://127.0.0.1"));
+  assert.ok(read("Sync.rbxmx").includes(plugin));
+});
+
 test("Auto-link waits for the app, retries safely, resets writes and respects pause", () =>
   simulate(`
     local active,allowWrites,studioId,generation=false,false,"",0
@@ -144,6 +151,9 @@ test("Auto-link waits for the app, retries safely, resets writes and respects pa
         JSONEncode=function(_,x)return x end,JSONDecode=function(_,x)return x end,
         RequestAsync=function(_,opts)
             table.insert(calls,opts)
+            if not opts.Url:match("^http://localhost:49173/") or mode=="private" then
+                error("Request to private/reserved IP addresses is not allowed")
+            end
             if mode=="offline" then error("ConnectFail") end
             if mode=="denied" then error("Permission denied") end
             if opts.Url:find("/ready") then
@@ -156,8 +166,12 @@ test("Auto-link waits for the app, retries safely, resets writes and respects pa
     ${plugin.slice(plugin.indexOf("-- One loop per edit window"))}
     assert(active and pending)
     for i=1,7 do assert(step()<=8) end
+    assert(status:find("VF-LOCAL",1,true))
+    mode="private"; step()
+    assert(status:find("VF-IP",1,true) and not allowWrites and studioId=="")
     mode="wrong"
     step()
+    assert(status:find("VF-APP",1,true))
     for _,v in calls do
         assert(v.Url:find("/ready") and v.Body=="{}" and v.Headers["X-VibeForge-Token"]=="__VF_PROBE__")
     end
@@ -178,7 +192,7 @@ test("Auto-link waits for the app, retries safely, resets writes and respects pa
     step()
     assert(coroutine.status(pending)=="dead")
     mode="denied"; connectButton.MouseButton1Click.callback();step()
-    assert(active and not allowWrites and studioId=="" and status:find("HTTP"))
+    assert(active and not allowWrites and studioId=="" and status:find("VF-HTTP",1,true))
     mode="ok"; step()
     assert(active and studioId=="ok")
     plugin.Unloading.callback()

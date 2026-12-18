@@ -691,7 +691,7 @@ function connectionInfo() {
       "En attente de la scène",
       plugin.includes("relance")
         ? "Le plugin vient de changer. Enregistre ton travail et relance Studio."
-        : "Ouvre une scène en mode édition. Autorise 127.0.0.1 si Studio le demande. Si le plugin est en pause, clique sur Reprendre.",
+        : "Ouvre une scène en mode édition. Autorise localhost si Studio le demande. Si le plugin est en pause, clique sur Reprendre.",
     ];
   return [
     "Prêt pour Studio",

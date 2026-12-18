@@ -1,4 +1,4 @@
-# VibeForge 2 · alpha 11 pour Windows x64
+# VibeForge 2 · alpha 13 pour Windows x64
 
 VibeForge rassemble des terminaux interactifs, sept générateurs paramétriques et une liaison facultative avec Roblox Studio. L’application utilise Tauri et le composant WebView2 de Windows. Elle n’embarque ni Chromium, ni les assistants, ni leurs modèles.
 
@@ -11,6 +11,18 @@ L’application consulte GitHub au démarrage puis toutes les trois heures penda
 Quand **Mise à jour prête** apparaît, enregistre ton travail, ferme les sessions de terminal et termine les demandes Studio. Depuis l’alpha 10, VibeForge ferme la connexion inactive avant de redémarrer. Clique sur **Redémarrer** puis confirme. L’installateur Windows remplace l’application et la relance. Les projets et les préférences sont conservés. Le plugin VibeForge est contrôlé au démarrage et remplacé seulement s’il a changé. Relance Studio si le plugin a changé. Un fichier local non géré est conservé.
 
 Chaque compilation réussie de la branche `v2` reçoit un numéro unique dans GitHub Actions. Les tests précèdent la signature Sigstore du descriptif de version, qui lie la version, le commit et l’empreinte SHA-256 de l’installateur. L’application exige l’identité du workflow `v2.yml` sur `refs/heads/v2` et le fournisseur GitHub Actions. Elle vérifie la signature, le journal de transparence et le fichier téléchargé. Un test Windows rejette les modifications du descriptif et de l’installateur avant la publication dans GitHub Releases. Le flux ne nécessite aucune clé privée permanente dans le dépôt. Réserve les droits d’écriture sur `v2` aux personnes autorisées à diffuser des mises à jour. La signature Sigstore est indépendante de la signature Windows.
+
+## Alpha 13 · Connexion locale dans Studio
+
+Le plugin utilise `localhost` pour joindre VibeForge et associer un profil. Le serveur reste limité à la machine locale. Après la mise à jour, enregistre ton travail, ferme Studio et rouvre-le. Ouvre une place en mode édition. Le panneau **Plugins → VibeForge** doit passer à **Connecté**. Les modifications restent désactivées par défaut.
+
+Si le panneau reste en attente, regarde le code indiqué.
+
+- **VF-LOCAL** — Vérifie que VibeForge est ouvert et que la connexion Studio est active dans l’application.
+- **VF-HTTP** — Si Studio présente une demande, vérifie qu’elle concerne VibeForge et `localhost`. Consulte les permissions du plugin si elles sont disponibles.
+- **VF-IP** — Studio bloque l’adresse locale. Vérifie la version de Studio et relance-le.
+- **VF-APP** — Le service ne correspond pas au plugin. Vérifie le plugin dans les paramètres de VibeForge et relance Studio.
+- **VF-SYNC** — La liaison a été interrompue. Le plugin réessaie automatiquement.
 
 ## Alpha 11 · Cibler des objets dans Studio
 
@@ -164,7 +176,7 @@ La détection de Studio indique seulement que son processus Windows est ouvert. 
 
 ## Connecter Studio
 
-1. Au lancement, VibeForge installe ou actualise VibeForge et démarre sa liaison locale. Ouvre une place en mode édition. Une installation ou un changement du plugin nécessite de relancer Studio s’il était déjà ouvert. Si Roblox le demande, autorise le plugin à communiquer avec `127.0.0.1`. Aucune clé à saisir, aucune publication nécessaire. [Aide Roblox sur les permissions HTTP des plugins](https://create.roblox.com/docs/fr-fr/cloud-services/http-service).
+1. Au lancement, VibeForge installe ou actualise son plugin et démarre sa liaison locale. Ouvre une place en mode édition. Une installation ou un changement du plugin nécessite de relancer Studio s’il était déjà ouvert. Si Roblox le demande, autorise le plugin à communiquer avec `localhost`. Aucune clé à saisir, aucune publication nécessaire. [Aide Roblox sur les permissions HTTP des plugins](https://create.roblox.com/docs/fr-fr/cloud-services/http-service).
 2. Si plusieurs scènes attendent, clique sur l’indicateur de Studio en haut à droite et choisis la bonne fenêtre. Pour reconnaître deux scènes du même nom, ouvre **Plugins → VibeForge** et compare les six caractères. Une scène déjà connectée garde la priorité lors de l’ouverture d’une autre fenêtre. Les projets et agents ouverts partagent la scène sélectionnée.
 3. Chaque connexion démarre en lecture seule. Pour modifier la scène, ouvre **Plugins → VibeForge** et autorise les modifications. Relis et accepte chaque envoi dans VibeForge. Une perte de connexion ou un changement de scène réinitialise ces droits. La lecture seule dans Studio ne limite pas l’accès des CLI aux fichiers locaux.
 4. Si VibeForge reste fermé, le plugin espace ses tentatives locales jusqu’à huit secondes. **Mettre en pause** dans le plugin suspend la recherche dans cette scène jusqu’à reprise ou réouverture. Dans l’application, **Mettre en pause** coupe le serveur et désactive la connexion automatique pour les prochains lancements. **Reprendre la connexion** la réactive. L’option se trouve aussi dans **Paramètres → Roblox Studio**.

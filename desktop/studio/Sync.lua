@@ -138,7 +138,7 @@ profileButton.MouseButton1Click:Connect(function()
         if userId<=0 then return "Connecte-toi à Roblox dans Studio." end
         local function send(path)
             local res=HttpService:RequestAsync({
-                Url="http://127.0.0.1:49174/"..path,Method="POST",Body="{}",
+                Url="http://localhost:49174/"..path,Method="POST",Body="{}",
                 Headers={["Content-Type"]="application/json",["X-VibeForge-Profile"]="__VF_PROFILE__"}
             })
             assert(res.Success and res.Body=="__VF_PROFILE_PROOF__","Application non reconnue")
@@ -930,7 +930,22 @@ local function execute(job)
     return result
 end
 -- One loop per edit window. Discovery sends no place details or sync key.
-local base="http://127.0.0.1:49173"
+-- Studio can reject numeric loopback URLs as private IPs even for local
+-- plugins. Use the supported localhost name for both local services.
+local base="http://localhost:49173"
+local function connectionHint(reason)
+    local err=string.lower(tostring(reason))
+    if err:find("private/reserved",1,true) or err:find("private ip",1,true) or err:find("trust check",1,true) then
+        return "Studio bloque localhost. Mets Studio à jour et relance-le. [VF-IP]"
+    elseif err:find("permission") or err:find("denied") or err:find("not allowed") or err:find("disabled") or err:find("not enabled") then
+        return "Accès HTTP refusé. Vérifie localhost dans les permissions du plugin. [VF-HTTP]"
+    elseif err:find("non reconnu") or err:find("403") or err:find("incompatible") then
+        return "Vérifie le plugin dans les paramètres de VibeForge puis relance Studio. [VF-APP]"
+    elseif err:find("connectfail") or err:find("connection refused") or err:find("timedout") or err:find("timeout") or err:find("resolve") then
+        return "Ouvre VibeForge et vérifie que la connexion Studio est active. [VF-LOCAL]"
+    end
+    return "Connexion interrompue. Nouvelle tentative automatique. [VF-SYNC]"
+end
 local function post(route,body,token)
     return HttpService:RequestAsync({Url=base..route,Method="POST",
         Headers={["Content-Type"]="application/json",["X-VibeForge-Token"]=token},Body=body})
@@ -1004,14 +1019,7 @@ local function connect()
                 delay=0.6
             else
                 resetLink()
-                local err=string.lower(tostring(reason))
-                if err:find("permission") or err:find("denied") or err:find("not allowed") or err:find("disabled") then
-                    updateStatus("Accès HTTP local bloqué. Autorise la demande de Studio si elle apparaît. Nouvelle tentative automatique.")
-                elseif err:find("non reconnu") or err:find("403") then
-                    updateStatus("Vérifie le plugin dans les paramètres de VibeForge puis relance Studio.")
-                else
-                    updateStatus("En attente de VibeForge • nouvelle tentative automatique")
-                end
+                updateStatus(connectionHint(reason))
                 delay=math.min(8,delay*2)
             end
             task.wait(delay)
