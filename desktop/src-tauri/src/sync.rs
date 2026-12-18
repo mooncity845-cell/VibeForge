@@ -58,6 +58,15 @@ pub fn profile_keys() -> Result<(String, String)> {
     };
     Ok((derive(&keys[0]), derive(&keys[1])))
 }
+// Use separate discovery credentials. Do not send the plugin key or scene name
+// to a process that happens to be listening while VibeForge is closed.
+fn discovery(secret: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(format!("VibeForge/discovery/v1/{secret}"))
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
 pub fn install() -> Result<String> {
     let (ticket, proof) = profile_keys()?;
     let keys = credentials()?;
@@ -70,6 +79,8 @@ pub fn install() -> Result<String> {
     let contents = include_str!("../../studio/Sync.rbxmx")
         .replace("__VF_PROFILE__", &ticket)
         .replace("__VF_PROFILE_PROOF__", &proof)
+        .replace("__VF_PROBE__", &discovery(&keys[0]))
+        .replace("__VF_PROBE_REPLY__", &discovery(&keys[1]))
         .replace("__VF_CLIENT__", &keys[0])
         .replace("__VF_SERVER__", &keys[1]);
     if target.exists() {
@@ -94,8 +105,17 @@ struct Job {
     reply: mpsc::Sender<Result<Value>>,
     time: Instant,
 }
+struct Window {
+    name: String,
+    first: Instant,
+    last: Instant,
+}
+const TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Default)]
 struct State {
+    windows: std::collections::BTreeMap<String, Window>,
+    selected: String,
+
     local_job: Option<(Value, mpsc::Sender<Value>)>,
     reviews: std::collections::BTreeMap<std::path::PathBuf, Value>,
     pending: Option<Pending>,
@@ -110,11 +130,16 @@ struct State {
 }
 impl State {
     fn connected(&self) -> bool {
-        self.seen
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(5))
+        self.seen.is_some_and(|t| t.elapsed() < TIMEOUT)
     }
     fn status(&self) -> Value {
-        json!({"running":true,"connected":self.connected(),"writes":self.writes&&self.connected(),"studio":self.studio,"session":self.id})
+        let windows = self
+            .windows
+            .iter()
+            .filter(|(_, w)| w.last.elapsed() < TIMEOUT)
+            .map(|(id, w)| json!({"id":id,"name":w.name,"selected":id==&self.selected}))
+            .collect::<Vec<_>>();
+        json!({"running":true,"connected":self.connected(),"writes":self.writes&&self.connected(),"studio":self.studio,"session":self.id,"windows":windows})
     }
     fn clear(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
@@ -122,8 +147,112 @@ impl State {
         self.busy = None;
         self.seen = None;
         self.writes = false;
+        self.id.clear();
+        self.studio.clear();
+        self.selected.clear();
+        if self.pending.as_ref().is_some_and(|p| {
+            p.details["action"] == "studio"
+                || p.details["title"] == "studio_output"
+                || p.details["outputScene"].is_string()
+        }) {
+            self.pending = None;
+        }
     }
-    fn poll(&mut self, data: Value) -> Result<Value> {
+    fn select(&mut self, window: &str) -> Result<()> {
+        if self.stopped
+            || !self
+                .windows
+                .get(window)
+                .is_some_and(|w| w.last.elapsed() < TIMEOUT)
+        {
+            return Err("Cette scène a été fermée.".into());
+        }
+        if self.selected == window {
+            return Ok(());
+        }
+        if self.connected()
+            && (self.busy.is_some() || !self.jobs.is_empty() || self.pending.is_some())
+        {
+            return Err("Termine la demande en cours avant de changer de scène.".into());
+        }
+        self.clear();
+        self.selected = window.into();
+        Ok(())
+    }
+    fn leave(&mut self, data: Value) -> Result<Value> {
+        let id = data["window"].as_str().ok_or("Fenêtre absente")?;
+        if self.selected == id {
+            if data["id"] != self.id {
+                return Err("Session expirée".into());
+            }
+            self.clear();
+        }
+        self.windows.remove(id);
+        Ok(json!({}))
+    }
+    fn poll(&mut self, mut data: Value) -> Result<Value> {
+        if self.stopped {
+            return Err("Serveur arrêté".into());
+        }
+        let Some(window) = data.get("window").cloned() else {
+            // Previous plugin revisions only initiate a manual connection.
+            if !self.selected.is_empty() && self.connected() {
+                return Err("Une scène est déjà connectée".into());
+            }
+            return self.dispatch(data);
+        };
+        let id = window
+            .as_str()
+            .filter(|s| Uuid::parse_str(s).is_ok())
+            .ok_or("Fenêtre invalide")?;
+        let label = data["studio"]
+            .as_str()
+            .unwrap_or("Studio")
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(100)
+            .collect::<String>();
+        self.windows.retain(|_, w| w.last.elapsed() < TIMEOUT);
+        if !self.selected.is_empty() && !self.windows.contains_key(&self.selected) {
+            self.clear()
+        }
+        if self.windows.len() >= 16 && !self.windows.contains_key(id) {
+            return Err("Trop de scènes ouvertes".into());
+        }
+        let now = Instant::now();
+        let entry = self
+            .windows
+            .entry(id.to_string())
+            .or_insert_with(|| Window {
+                name: label.clone(),
+                first: now,
+                last: now,
+            });
+        entry.name = label.clone();
+        entry.last = now;
+        let settled = entry.first.elapsed() >= Duration::from_millis(850);
+        if self.selected.is_empty() && !self.connected() && self.windows.len() == 1 && settled {
+            self.select(id)?;
+        }
+        if self.selected != id {
+            return Ok(json!({"waiting":true,"multiple":self.windows.len()>1 || self.connected()}));
+        }
+        // Never carry permissions, diagnostics or pending jobs across a new link.
+        let fresh = !self.connected() || self.id != data["id"] || self.studio != label;
+        if fresh {
+            self.clear();
+            self.selected = id.to_string();
+            self.id = key();
+            self.seen = Some(now);
+            data["writes"] = json!(false);
+        }
+        data["id"] = json!(self.id);
+        data["studio"] = json!(label);
+        let mut reply = self.dispatch(data)?;
+        reply["session"] = json!(self.id);
+        Ok(reply)
+    }
+    fn dispatch(&mut self, data: Value) -> Result<Value> {
         let id = data["id"]
             .as_str()
             .filter(|x| !x.is_empty() && x.len() < 100)
@@ -507,27 +636,56 @@ impl Bridge {
             })
             .unwrap_or_else(|| json!({"running":false,"connected":false,"writes":false}))
     }
+    pub fn choose(&self, window: &str) -> Result<Value> {
+        let guard = self.0.lock().unwrap();
+        let mut st = guard
+            .as_ref()
+            .ok_or("Connexion suspendue")?
+            .state
+            .lock()
+            .unwrap();
+        st.select(window)?;
+        Ok(st.status())
+    }
     pub fn toggle(&self, on: bool) -> Result<()> {
+        self.change(on, false).map(|_| ())
+    }
+    #[cfg(windows)]
+    pub fn pause_for_update(&self) -> Result<bool> {
+        self.change(false, true)
+    }
+    fn change(&self, on: bool, if_idle: bool) -> Result<bool> {
         use std::sync::atomic::{AtomicBool, Ordering};
         let mut current = self.0.lock().unwrap();
         if !on {
-            if let Some(r) = current.take() {
-                r.stop.store(true, Ordering::Release);
+            if let Some(r) = current.as_ref() {
                 {
                     let mut st = r.state.lock().unwrap();
+                    if if_idle
+                        && (st.busy.is_some()
+                            || !st.jobs.is_empty()
+                            || st.local_job.is_some()
+                            || st.pending.is_some())
+                    {
+                        return Err("Termine la demande Studio avant de redémarrer.".into());
+                    }
+                    r.stop.store(true, Ordering::Release);
                     st.clear();
                     st.stopped = true;
                     st.local_job = None;
                     st.pending = None;
                 }
-                let _ = r.worker.join();
+                let _ = current.take().unwrap().worker.join();
+                return Ok(true);
             }
-            return Ok(());
+            return Ok(false);
         }
         if current.is_some() {
-            return Ok(());
+            return Ok(true);
         }
         let keys = Arc::new(credentials()?);
+        let probe = discovery(&keys[0]);
+        let proof = discovery(&keys[1]);
         let server = Server::http(("127.0.0.1", PORT))
             .map_err(|e| format!("Port {PORT} indisponible : {e}"))?;
         let stop = Arc::new(AtomicBool::new(false));
@@ -539,8 +697,15 @@ impl Bridge {
                 let Ok(Some(mut req)) = server.recv_timeout(Duration::from_millis(150)) else {
                     continue;
                 };
-                let plugin = matches!(req.url(), "/poll" | "/result");
-                let expected = if plugin { &keys[0] } else { &keys[2] };
+                let probing = req.url() == "/ready";
+                let plugin = matches!(req.url(), "/ready" | "/poll" | "/result" | "/leave");
+                let expected = if probing {
+                    &probe
+                } else if plugin {
+                    &keys[0]
+                } else {
+                    &keys[2]
+                };
                 if req.method() != &Method::Post
                     || (!plugin && req.url() != "/tool")
                     || req.headers().iter().any(|h| h.field.equiv("Origin"))
@@ -551,6 +716,10 @@ impl Bridge {
                     || req.body_length().unwrap_or(1_000_000) > 512000
                 {
                     let _ = req.respond(Response::empty(403));
+                    continue;
+                }
+                if probing {
+                    let _ = req.respond(Response::from_string(proof.clone()));
                     continue;
                 }
                 let st = shared.clone();
@@ -566,6 +735,7 @@ impl Bridge {
                         .map_err(|e| e.to_string())
                         .and_then(|v| match req.url() {
                             "/poll" => st.lock().unwrap().poll(v),
+                            "/leave" => st.lock().unwrap().leave(v),
                             "/result" => st.lock().unwrap().finish(v),
                             "/tool" if v["name"] == "sync_script" => {
                                 Err("Réservé au suivi du projet".into())
@@ -594,7 +764,7 @@ impl Bridge {
             worker,
             state,
         });
-        Ok(())
+        Ok(true)
     }
     pub fn local_output(&self, session: &Value) -> Result<Value> {
         let state = self
@@ -648,6 +818,63 @@ pub fn remote(name: &str, args: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn auto_connect_never_reuses_permissions() {
+        let mut st = State::default();
+        let a = key();
+        let mut msg = json!({"window":a,"studio":"Hangar","id":"","writes":true});
+        assert_eq!(st.poll(msg.clone()).unwrap()["waiting"], true);
+        st.windows.get_mut(&a).unwrap().first = Instant::now() - Duration::from_secs(2);
+        let link = st.poll(msg.clone()).unwrap()["session"].clone();
+        assert!(link.is_string() && st.connected() && !st.writes);
+        msg["id"] = link.clone();
+        st.poll(msg.clone()).unwrap();
+        assert!(st.writes);
+        msg["studio"] = json!("Autre");
+        let next = st.poll(msg.clone()).unwrap()["session"].clone();
+        assert_ne!(next, link);
+        assert!(!st.writes);
+        assert!(st.leave(msg.clone()).is_err());
+        msg["id"] = next;
+        st.poll(msg.clone()).unwrap();
+        assert!(st.writes);
+        st.seen = Some(Instant::now() - Duration::from_secs(7));
+        let refreshed = st.poll(msg.clone()).unwrap();
+        assert_ne!(refreshed["session"], msg["id"]);
+        assert!(!st.writes);
+        msg["id"] = refreshed["session"].clone();
+        st.leave(msg).unwrap();
+        assert!(!st.connected() && st.windows.is_empty());
+    }
+    #[test]
+    fn two_windows_are_selected_explicitly() {
+        let mut st = State::default();
+        let a = key();
+        let b = key();
+        let mut first = json!({"window":a,"studio":"Scene","id":"","writes":true});
+        let second = json!({"window":b,"studio":"Scene","id":"","writes":true});
+        st.poll(first.clone()).unwrap();
+        st.poll(second.clone()).unwrap();
+        for w in st.windows.values_mut() {
+            w.first = Instant::now() - Duration::from_secs(2)
+        }
+        assert_eq!(st.poll(first.clone()).unwrap()["multiple"], true);
+        assert!(!st.connected());
+        assert!(st.select("unknown").is_err());
+        st.select(&a).unwrap();
+        first["id"] = st.poll(first.clone()).unwrap()["session"].clone();
+        st.poll(first.clone()).unwrap();
+        assert!(st.writes);
+        assert_eq!(st.poll(second.clone()).unwrap()["waiting"], true);
+        let epoch = st.epoch;
+        st.select(&b).unwrap();
+        assert!(!st.connected() && !st.writes && st.epoch > epoch);
+        assert_eq!(st.poll(first).unwrap()["waiting"], true);
+        assert!(st.poll(second).unwrap()["session"].is_string());
+        assert!(st.connected() && !st.writes);
+        st.windows.get_mut(&a).unwrap().last = Instant::now() - Duration::from_secs(7);
+        assert!(st.select(&a).is_err());
+    }
     #[test]
     fn output_requires_consent_and_the_same_session() {
         let st = Arc::new(Mutex::new(State::default()));

@@ -555,7 +555,7 @@ async function switchProject(path, fast = false) {
   save("recent4", recent);
   maxId = "";
   activeAsset = null;
-  await go(existing || fast ? "agents" : "connect");
+  await go(existing || fast || connected.connected ? "agents" : "connect");
   return true;
 }
 async function choose(fast = false) {
@@ -575,50 +575,133 @@ function connect() {
   </div>`;
   $("#link").onclick = async ({ currentTarget: b }) => {
     if (connected.connected) return go("agents");
-    if (connected.running || !pluginOK) return go("game");
+    if (connected.running) return go("game");
     await toggleServer(b);
   };
   updateStatus();
   poll().catch(notice);
 }
-async function toggleServer(b) {
-  b.disabled = true;
+let changingServer = false,
+  serverError = "",
+  revision = 0;
+function automatic() {
+  return saved("autoStudio") !== false;
+}
+async function setServer(enabled, b) {
+  if (changingServer) return false;
+  changingServer = true;
+  revision++;
+  if (b) b.disabled = true;
   try {
-    connected = await invoke("server", { enabled: !connected.running });
-    updateStatus();
+    const state = await invoke("server", { enabled });
+    if (!state || state.running !== enabled)
+      throw Error("Vérifie la connexion locale.");
+    connected = state;
+    serverError = "";
+    return true;
   } catch (e) {
-    notice(e);
+    serverError = String(e?.message || e);
+    notice(serverError);
+    return false;
   } finally {
-    b.disabled = false;
+    revision++;
+    changingServer = false;
+    if (b) b.disabled = false;
+    updateStatus();
+  }
+}
+async function toggleServer(b) {
+  const enabled = !connected.running;
+  if (await setServer(enabled, b)) save("autoStudio", enabled);
+}
+function connectionInfo() {
+  const { running, connected: live, writes, windows = [] } = connected;
+  const choosing =
+    windows.length > 1 && !live && !windows.some((w) => w.selected);
+  if (live)
+    return [
+      connected.studio || "Studio connecté",
+      writes
+        ? "Modifications autorisées. Chaque envoi reste soumis à ton accord."
+        : "Lecture seule. Pour modifier la scène, ouvre Plugins → Sync V2 dans Studio.",
+    ];
+  if (serverError) return ["Connexion indisponible", serverError];
+  if (!running)
+    return [
+      "Connexion en pause",
+      "Reprends la connexion pour associer Studio à tes agents.",
+    ];
+  if (choosing)
+    return [
+      "Choisis une scène",
+      "Plusieurs scènes sont ouvertes. Le code à six caractères apparaît dans Sync V2.",
+    ];
+  if (windows.length)
+    return [
+      "Connexion en cours…",
+      "VibeForge associe la scène en lecture seule.",
+    ];
+  if (!pluginOK)
+    return ["Vérifie le plugin", plugin || "Installation en cours…"];
+  if (studioOpen)
+    return [
+      "En attente de la scène",
+      plugin.includes("relance")
+        ? "Le plugin vient de changer. Enregistre ton travail et relance Studio."
+        : "Ouvre une scène en mode édition. Autorise 127.0.0.1 si Studio le demande. Si Sync V2 est en pause, clique sur Reprendre.",
+    ];
+  return [
+    "Prêt pour Studio",
+    "Ouvre une scène dans Roblox Studio. La connexion se fera automatiquement.",
+  ];
+}
+function sceneChoices() {
+  const list = $("#sceneChoices");
+  if (!list) return;
+  const windows = connected.windows || [];
+  const key = JSON.stringify(windows);
+  if (list.dataset.key === key) return;
+  list.dataset.key = key;
+  list.hidden = windows.length < 2;
+  list.replaceChildren();
+  if (list.hidden) return;
+  for (const w of windows) {
+    const b = document.createElement("button");
+    b.className = "secondary";
+    b.disabled = w.selected;
+    b.textContent =
+      (w.selected ? "✓ " : "") + w.name + " · " + w.id.slice(0, 6);
+    b.onclick = async () => {
+      if (changingServer) return;
+      b.disabled = true;
+      revision++;
+      changingServer = true;
+      try {
+        connected = await invoke("select_scene", { windowId: w.id });
+      } catch (e) {
+        b.disabled = false;
+        notice(e);
+      } finally {
+        changingServer = false;
+        revision++;
+        updateStatus();
+      }
+    };
+    list.append(b);
   }
 }
 function showState() {
-  const { connected: live, running, studio, writes } = connected;
-  const name = studio || "Scène";
-  const title = live
-    ? name + " · " + (writes ? "Modifications autorisées" : "Lecture seule")
-    : running
-      ? "En attente de la scène"
-      : studioOpen
-        ? "Studio est ouvert"
-        : studioOpen === null
-          ? "Détection de Studio indisponible"
-          : installation.installed
-            ? "Studio est fermé"
-            : "Studio non détecté";
-  const info = live
-    ? "Cette scène est partagée entre tous les projets ouverts."
-    : running
-      ? "Dans Studio, ouvre Plugins → Sync V2 → Connecter cette scène."
-      : !pluginOK
-        ? "Vérifie le plugin Sync V2 dans les paramètres."
-        : studioOpen
-          ? "Active le serveur local pour connecter ta scène."
-          : "Tu peux travailler sur les fichiers du projet sans ouvrir Studio.";
+  const { connected: live, running } = connected;
+  const [title, info] = connectionInfo();
   if ($("#bannerTitle")) {
     $("#bannerTitle").textContent = title;
     $("#bannerInfo").textContent = info;
-    $("#manage").textContent = running ? "Gérer la connexion" : "Connexion";
+    $("#manage").textContent =
+      connected.windows?.length > 1
+        ? "Choisir la scène"
+        : running
+          ? "Gérer la connexion"
+          : "Connexion";
     $(".banner").classList.toggle("live", !!live);
   }
   if ($("#pairInfo")) {
@@ -631,9 +714,11 @@ function showState() {
         : "Dossier de travail prêt";
     $("#link").textContent = live
       ? "Ouvrir les agents"
-      : running || !pluginOK
-        ? "Gérer la connexion"
-        : "Activer le serveur";
+      : running
+        ? connected.windows?.length > 1
+          ? "Choisir la scène"
+          : "Gérer la connexion"
+        : "Reprendre la connexion";
     $("#steps").textContent = (live ? 3 : running ? 2 : 1) + " / 3";
     $("progress").value = live ? 3 : running ? 2 : 1;
     $(".pairlinks button:last-child").hidden = !!live;
@@ -868,7 +953,7 @@ function setup() {
   <div class="stepbar" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
   <small>Configuration de VibeForge</small>
   <div class="heroicon" id="checkIcon"></div><h1 id="checkTitle"></h1>
-  <p>La connexion à ta scène reste facultative. Tu pourras l’activer depuis ton projet.</p>
+  <p>Sync V2 s’installe automatiquement et démarre en lecture seule. Tu peux suspendre la connexion dans les paramètres.</p>
   <div class="checklist" aria-live="polite"></div>
   <div class="line"><button data-do="refresh" class="secondary">${icon("RefreshCw", 14)} Revérifier</button><button class="primary" data-do="done">Continuer ${icon("ArrowRight", 15)}</button></div>
   </div>`;
@@ -974,7 +1059,13 @@ function settings(tab = "agents") {
   const out = $(".options");
   if (tab === "updates") return updater.page(out);
   if (tab === "studio") {
-    out.innerHTML = `<h1>Roblox Studio</h1><p>Le diagnostic MCP vérifie les outils annoncés par Studio. Sync V2 assure la liaison avec tes agents.</p><div class="checks"><div>Installation <span>${installation.installed ? "Détectée" : "Non détectée"}</span></div><div>Studio MCP<span>${esc(mcpNote || (installation.mcp ? "Présent" : "Non détecté"))}</span></div><div>Plugin Sync V2<span>${esc(plugin)}</span></div></div><p>Sync V2 s’installe automatiquement. Ferme et relance Studio si le plugin a changé.</p><div class="line"><button class="secondary" data-do="repair">${icon("Layers", 14)} Installer ou vérifier le plugin</button></div><div class="line"><button class="secondary" data-do="setup">${icon("RefreshCw", 14)} Diagnostic complet</button><button class="primary" data-page="game">Gérer la connexion</button><button data-do="account">Compte Roblox</button></div>`;
+    out.innerHTML = `<h1>Roblox Studio</h1><p>Le diagnostic MCP vérifie les outils annoncés par Studio. Sync V2 assure la liaison avec tes agents.</p><div class="checks"><div>Installation <span>${installation.installed ? "Détectée" : "Non détectée"}</span></div><div>Studio MCP<span>${esc(mcpNote || (installation.mcp ? "Présent" : "Non détecté"))}</span></div><div>Plugin Sync V2<span>${esc(plugin)}</span></div></div><label class="control autoUpdates"><input type="checkbox" id="autoStudio" ${automatic() ? "checked" : ""}> Connexion automatique à Studio</label><p>Sync V2 s’installe au démarrage. Ouvre ta scène et autorise la connexion locale si Studio le demande. Relance Studio après un changement du plugin.</p><div class="line"><button class="secondary" data-do="repair">${icon("Layers", 14)} Installer ou vérifier le plugin</button></div><div class="line"><button class="secondary" data-do="setup">${icon("RefreshCw", 14)} Diagnostic complet</button><button class="primary" data-page="game">Gérer la connexion</button><button data-do="account">Compte Roblox</button></div>`;
+    const checkbox = $("#autoStudio");
+    checkbox.onchange = async () => {
+      const wanted = checkbox.checked;
+      if (await setServer(wanted, checkbox)) save("autoStudio", wanted);
+      checkbox.checked = automatic();
+    };
     return;
   }
   if (tab === "keys") {
@@ -1118,37 +1209,35 @@ function updateStatus() {
     ? connected.writes
       ? "Studio connecté"
       : "Lecture seule"
-    : running
-      ? "En attente de Studio"
-      : studioOpen
-        ? "Studio détecté"
-        : "Roblox Studio";
+    : serverError
+      ? "Connexion indisponible"
+      : running
+        ? connected.windows?.length > 1
+          ? "Choisir la scène"
+          : "En attente de Studio"
+        : studioOpen
+          ? "Studio détecté"
+          : "Roblox Studio";
   const sync = $(".sync");
   $(".sync span").textContent = label;
   sync.classList.toggle("online", !!live);
   sync.classList.toggle("waiting", !!running && !live);
   if ($("#server")) {
     $("#server").textContent = running
-      ? "Arrêter le serveur"
-      : "Activer le serveur";
+      ? "Mettre en pause"
+      : serverError
+        ? "Réessayer"
+        : "Reprendre la connexion";
     $("#server").classList.toggle("primary", !running);
     $("#statusOrb").dataset.state = live
       ? "live"
       : running
         ? "waiting"
         : "idle";
-    $("#liveLabel").textContent = live
-      ? connected.studio || "Studio connecté"
-      : running
-        ? "Connecte ta scène"
-        : "Roblox Studio";
-    $("#liveName").textContent = live
-      ? connected.writes
-        ? "Les agents peuvent modifier cette scène."
-        : "Lecture seule. Autorise les modifications dans le plugin si nécessaire."
-      : running
-        ? "Dans Studio, ouvre Plugins → Sync V2 puis clique sur « Connecter cette scène »."
-        : "Active la connexion locale pour travailler dans la scène ouverte.";
+    const [title, info] = connectionInfo();
+    $("#liveLabel").textContent = title;
+    $("#liveName").textContent = info;
+    sceneChoices();
     $("#detected").textContent =
       live || studioOpen
         ? "Ouvert"
@@ -1173,23 +1262,30 @@ function updateStatus() {
     insert.disabled = !connected.writes || insert.dataset.busy === "true";
 }
 async function poll() {
-  if (checking) return;
+  if (checking || changingServer) return;
   checking = true;
+  const current = revision;
   try {
     const before = connected.connected;
-    connected = await invoke("status");
+    const next = await invoke("status");
+    if (revision !== current) return;
+    connected = next;
     if (!connected.connected || studioOpen === null)
       studioOpen = await invoke("studio_open").catch(() => null);
+    if (revision !== current) return;
     if (!studioOpen && !connected.connected) {
       mcpOK = false;
       mcpNote = "";
     }
     if (before && !connected.connected && !modal.open)
       notice("Studio déconnecté");
-    if (!before && connected.connected && !modal.open)
+    if (!before && connected.connected && !modal.open) {
       notice("Scène connectée · " + connected.studio);
+      if (page === "connect" && !approval.open) await go("agents");
+    }
     updateStatus();
   } catch (e) {
+    if (revision !== current) return;
     connected = {};
     updateStatus();
     throw e;
@@ -1200,7 +1296,7 @@ async function poll() {
 function game() {
   $("#other").innerHTML =
     `${!project ? '<button class="backHome" data-do="home">← Accueil</button>' : ""}<div class="game"><div id="statusOrb">${icon("Gamepad2", 32)}</div><h1 id="liveLabel"></h1><p id="liveName"></p>
- <button id="server" class="secondary"></button><div class="checks">
+ <div id="sceneChoices" hidden></div><button id="server" class="secondary"></button><div class="checks">
  <div>${icon("Gamepad2")} Roblox Studio <span id="detected"></span></div>
  <div>${icon("Layers")} Plugin Sync V2 <span id="pluginInfo"></span><button class="icon" title="Vérifier le plugin" data-do="repair">${icon("RefreshCw", 14)}</button></div>
  <div>${icon("Radio")} Serveur local <span id="bridge"></span></div>
@@ -1494,6 +1590,7 @@ async function boot() {
       return;
     }
     updater.start(env.version).catch(notice);
+    if (automatic()) await setServer(true);
     if (!saved("configured3")) {
       await go("setup");
       refresh().catch(notice);

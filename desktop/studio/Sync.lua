@@ -24,11 +24,12 @@ local function action(txt,order)
     return create("TextButton",{Text=txt,TextColor3=theme.text,BackgroundColor3=theme.input,BorderSizePixel=0,Font=Enum.Font.GothamMedium,TextSize=13,Size=UDim2.new(1,0,0,36),LayoutOrder=order},frame)
 end
 label("VibeForge Sync",26,1)
-label("Lecture seule par défaut. Les erreurs et alertes sont gardées en mémoire pendant la connexion.",62,2)
-local connectButton = action("Connecter cette scène",3)
+label("Connexion automatique en lecture seule. Les erreurs restent en mémoire pendant la connexion.",62,2)
+local connectButton = action("Reprendre la connexion",3)
 local writeButton = action("Modifications : désactivées",4)
 local profileButton = action("Associer mon profil",5)
 local statusLabel = label("Hors ligne",74,6)
+local active = false
 local linking=false
 profileButton.MouseButton1Click:Connect(function()
     if linking then return end
@@ -50,15 +51,17 @@ profileButton.MouseButton1Click:Connect(function()
     end)
     profileButton.Text=if ok then "Profil Roblox" else "Réessayer l’association"
     statusLabel.Text=ok and message or "Dans VibeForge, ouvre ton compte et choisis « Associer via Studio ». Autorise la requête HTTP locale."
-    linking=false
-    task.delay(4,function() if not linking then profileButton.Text="Associer mon profil" end end)
+    task.delay(4,function()
+        linking=false
+        profileButton.Text="Associer mon profil"
+        if not active then statusLabel.Text="En pause pour cette scène" end
+    end)
 end)
-local active = false
 local allowWrites = false
-local studioId = HttpService:GenerateGUID(false)
+local studioId = ""
 local generation = 0
 local function updateStatus(text)
-    statusLabel.Text = text
+    if not linking then statusLabel.Text = text end
 end
 local function getRoot()
     local root = workspace:FindFirstChild("VibeForge")
@@ -615,62 +618,110 @@ local function execute(job)
     if not ok then error(result) end
     return result
 end
-local function disconnect()
+-- One loop per edit window. Discovery sends no place details or sync key.
+local base="http://127.0.0.1:49173"
+local windowId=HttpService:GenerateGUID(false)
+local function post(route,body,token)
+    return HttpService:RequestAsync({Url=base..route,Method="POST",
+        Headers={["Content-Type"]="application/json",["X-VibeForge-Token"]=token},Body=body})
+end
+local function request(route,data)
+    local res=post(route,HttpService:JSONEncode(data),"__VF_CLIENT__")
+    if not res.Success then error("HTTP "..res.StatusCode) end
+    local reply=HttpService:JSONDecode(res.Body)
+    if reply.proof~="__VF_SERVER__" then error("Serveur non reconnu") end
+    if reply.error then error(reply.error) end
+    return reply.result
+end
+local function resetLink()
     clearOutput()
+    studioId=""
+    allowWrites=false
+    writeButton.Text="Modifications : désactivées"
+end
+local function disconnect()
+    local previous=studioId
     active=false
     generation+=1
-    allowWrites=false
-    connectButton.Text="Connecter"
-    writeButton.Text="Modifications : désactivées"
-    updateStatus("Hors ligne")
+    resetLink()
+    connectButton.Text="Reprendre la connexion"
+    updateStatus("En pause pour cette scène")
+    return previous
+end
+local function pollOnce(ticket,discovered)
+    if not discovered then
+        local res=post("/ready","{}","__VF_PROBE__")
+        if not res.Success or res.Body~="__VF_PROBE_REPLY__" then error("Serveur non reconnu") end
+        if not active or generation~=ticket then return end
+    end
+    local reply=request("/poll",{window=windowId,id=studioId,studio=game.Name.." · "..tostring(game.PlaceId),writes=allowWrites})
+    if not active or generation~=ticket then return end
+    if reply.waiting then
+        if studioId~="" then resetLink() end
+        updateStatus(reply.multiple and "Sélectionne cette scène dans VibeForge • "..windowId:sub(1,6) or "Connexion…")
+        return
+    end
+    assert(type(reply.session)=="string" and #reply.session>0,"Version incompatible")
+    if studioId~=reply.session then
+        resetLink()
+        studioId=reply.session
+        captureOutput()
+    end
+    updateStatus((allowWrites and "Connecté • modifications autorisées" or "Connecté • lecture seule").." • "..windowId:sub(1,6))
+    local job=reply.job
+    if job and job.id then
+        local success,result=pcall(execute,job)
+        if not active or generation~=ticket then return end
+        request("/result",{id=job.id,studioId=studioId,ok=success,result=success and result or nil,error=not success and tostring(result) or nil})
+    end
 end
 local function connect()
-    if active then disconnect() return end
-    local token="__VF_CLIENT__"
-    local base="http://127.0.0.1:49173"
-    local function request(route,data)
-        local res=HttpService:RequestAsync({Url=base..route,Method="POST",Headers={["Content-Type"]="application/json",["X-VibeForge-Token"]=token},Body=HttpService:JSONEncode(data)})
-        if not res.Success then error("HTTP "..res.StatusCode.." : "..res.Body:sub(1,150)) end
-        local reply=HttpService:JSONDecode(res.Body)
-        if reply.proof~="__VF_SERVER__" then error("Serveur non reconnu") end
-        if reply.error then error(reply.error) end
-        return reply.result
-    end
-    studioId=HttpService:GenerateGUID(false)
-    captureOutput()
+    if active then return end
     active=true
     generation+=1
-    local thisGeneration=generation
-    connectButton.Text="Déconnecter"
-    updateStatus("Connexion…")
+    local ticket=generation
+    connectButton.Text="Mettre en pause"
+    updateStatus("Recherche de VibeForge…")
     task.spawn(function()
-        local failures=0
-        while active and generation==thisGeneration do
-            local ok,reply=pcall(request,"/poll",{id=studioId,studio=game.Name.." · "..tostring(game.PlaceId),writes=allowWrites})
-            if not active or generation~=thisGeneration then break end
+        local discovered=false
+        local delay=0.6
+        while active and generation==ticket do
+            local ok,reason=pcall(pollOnce,ticket,discovered)
+            if not active or generation~=ticket then break end
+            discovered=ok
             if ok then
-                failures=0
-                updateStatus(allowWrites and "Connecté • modifications autorisées" or "Connecté • lecture seule")
-                local job=reply.job
-                if job and job.id then
-                    local success,result=pcall(execute,job)
-                    local delivered=pcall(request,"/result",{id=job.id,studioId=studioId,ok=success,result=success and result or nil,error=not success and tostring(result) or nil})
-                    if not delivered then updateStatus("Résultat non transmis; vérifie la scène.") end
-                end
+                delay=0.6
             else
-                failures+=1
-                updateStatus("Connexion : "..tostring(reply):sub(1,130))
-                if failures>=5 then disconnect();updateStatus("Connexion échouée. Vérifie le serveur et l’autorisation HTTP locale.");break end
+                resetLink()
+                local err=string.lower(tostring(reason))
+                if err:find("permission") or err:find("denied") or err:find("not allowed") or err:find("disabled") then
+                    disconnect()
+                    updateStatus("Autorise 127.0.0.1 pour Sync V2 dans les permissions des plugins, puis reprends la connexion.")
+                    break
+                elseif err:find("non reconnu") or err:find("403") then
+                    updateStatus("Vérifie le plugin dans les paramètres de VibeForge puis relance Studio.")
+                else
+                    updateStatus("En attente de VibeForge • nouvelle tentative automatique")
+                end
+                delay=math.min(8,delay*2)
             end
-            task.wait(0.6)
+            task.wait(delay)
         end
     end)
 end
 button.Click:Connect(function() widget.Enabled=not widget.Enabled end)
-connectButton.MouseButton1Click:Connect(connect)
+connectButton.MouseButton1Click:Connect(function()
+    if active then
+        local previous=disconnect()
+        if previous~="" then pcall(request,"/leave",{window=windowId,id=previous}) end
+    else
+        connect()
+    end
+end)
 writeButton.MouseButton1Click:Connect(function()
-    if not active then updateStatus("Connecte d’abord VibeForge") return end
+    if not active or studioId=="" then updateStatus("Attends la connexion à VibeForge.") return end
     allowWrites=not allowWrites
     writeButton.Text=allowWrites and "Modifications : autorisées" or "Modifications : désactivées"
 end)
 plugin.Unloading:Connect(disconnect)
+if RunService:IsEdit() then connect() end

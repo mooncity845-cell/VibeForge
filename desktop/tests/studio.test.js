@@ -114,3 +114,70 @@ test("Reports handle empty Roblox tables and show candidate details", () => {
     /Sans appui détecté · Door/,
   );
 });
+test("Auto-link waits for the app, retries safely, resets writes and respects pause", () =>
+  simulate(`
+    local active,allowWrites,studioId,generation=false,false,"",0
+    local pending,logs,status
+    local task={spawn=function(f)pending=coroutine.create(f)end,wait=coroutine.yield}
+    local function step()
+        local ok,delay=coroutine.resume(pending)
+        assert(ok,tostring(delay))
+        return delay
+    end
+    local function signal()
+        return {Connect=function(self,f)self.callback=f end}
+    end
+    local connectButton,writeButton={MouseButton1Click=signal()},{MouseButton1Click=signal()}
+    local button,plugin={Click=signal()},{Unloading=signal()}
+    local RunService={IsEdit=function()return true end}
+    local game={Name="Map",PlaceId=777}
+    local function updateStatus(text)status=text end
+    local function captureOutput()logs=true end
+    local function clearOutput()logs=false end
+    local mode="offline"
+    local calls={}
+    local HttpService={
+        GenerateGUID=function() return "abcdef" end,
+        JSONEncode=function(_,x)return x end,JSONDecode=function(_,x)return x end,
+        RequestAsync=function(_,opts)
+            table.insert(calls,opts)
+            if mode=="offline" then error("ConnectFail") end
+            if mode=="denied" then error("Permission denied") end
+            if opts.Url:find("/ready") then
+                return {Success=true,Body=mode=="wrong" and "no" or "__VF_PROBE_REPLY__"}
+            end
+            local r=if mode=="waiting" then {waiting=true,multiple=true} else {session=mode}
+            return {Success=true,Body={proof="__VF_SERVER__",result=r}}
+        end,
+    }
+    ${plugin.slice(plugin.indexOf("-- One loop per edit window"))}
+    assert(active and pending)
+    for i=1,7 do assert(step()<=8) end
+    mode="wrong"
+    step()
+    for _,v in calls do
+        assert(v.Url:find("/ready") and v.Body=="{}" and v.Headers["X-VibeForge-Token"]=="__VF_PROBE__")
+    end
+    mode="waiting"; step()
+    assert(not logs and studioId=="")
+    mode="first";step()
+    assert(studioId=="first" and logs and not allowWrites)
+    writeButton.MouseButton1Click.callback()
+    assert(allowWrites)
+    mode="second";step()
+    assert(studioId=="second" and not allowWrites)
+    mode="offline";step()
+    assert(not logs and not allowWrites and studioId=="")
+    mode="new";step()
+    assert(studioId=="new" and not allowWrites)
+    connectButton.MouseButton1Click.callback()
+    assert(not active and not logs and calls[#calls].Url:find("/leave"))
+    step()
+    assert(coroutine.status(pending)=="dead")
+    mode="denied"; connectButton.MouseButton1Click.callback();step()
+    assert(not active and status:find("127.0.0.1"))
+    mode="ok"; connectButton.MouseButton1Click.callback();step()
+    assert(active and studioId=="ok")
+    plugin.Unloading.callback()
+    assert(not active and not logs)
+  `));

@@ -32,6 +32,10 @@ fn server(state: tauri::State<SyncState>, enabled: bool) -> VfResult<Value> {
     Ok(state.status())
 }
 #[tauri::command]
+fn select_scene(state: tauri::State<SyncState>, window_id: String) -> VfResult<Value> {
+    state.choose(&window_id)
+}
+#[tauri::command]
 fn status(state: tauri::State<SyncState>) -> Value {
     state.status()
 }
@@ -161,13 +165,14 @@ fn apply_update(app: tauri::AppHandle, version: String) -> VfResult<()> {
         if app.state::<terminal::Sessions>().active() {
             return Err("Ferme les terminaux ouverts avant de redémarrer.".into());
         }
-        if app.state::<SyncState>().status()["running"] == true {
-            return Err(
-                "Clique sur l’état de Studio en haut puis sur « Arrêter le serveur » avant de redémarrer."
-                    .into(),
-            );
+        let bridge = app.state::<SyncState>();
+        let was_running = bridge.pause_for_update()?;
+        if let Err(e) = app.state::<UpdateState>().launch(&version) {
+            if was_running {
+                bridge.toggle(true)?;
+            }
+            return Err(e);
         }
-        app.state::<UpdateState>().launch(&version)?;
         app.exit(0);
         Ok(())
     }
@@ -237,6 +242,7 @@ fn main() {
             plugin,
             starter_kit,
             server,
+            select_scene,
             status,
             studio_open,
             studio_install,

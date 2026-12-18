@@ -1,4 +1,4 @@
-# VibeForge 2 · alpha 8 et suivantes pour Windows x64
+# VibeForge 2 · alpha 10 pour Windows x64
 
 VibeForge rassemble des terminaux interactifs, sept générateurs paramétriques et une liaison facultative avec Roblox Studio. L’application utilise Tauri et le composant WebView2 de Windows. Elle n’embarque ni Chromium, ni les assistants, ni leurs modèles.
 
@@ -8,9 +8,13 @@ Depuis l’alpha 6 ou une version antérieure, installe une dernière fois [la v
 
 L’application consulte GitHub au démarrage puis toutes les trois heures pendant son utilisation. La vérification ne transmet ni contenu de projet ni identifiants Roblox. GitHub reçoit la requête réseau. **Paramètres → Mises à jour** donne accès à l’historique, à la vérification manuelle et à l’option pour désactiver les téléchargements automatiques. Tu peux aussi cliquer sur le numéro de version en bas de la fenêtre.
 
-Quand **Mise à jour prête** apparaît, enregistre ton travail, ferme les sessions de terminal et arrête le serveur local s’il est actif. Clique sur **Redémarrer** puis confirme. L’installateur Windows remplace l’application et la relance. Les projets et les préférences sont conservés. Le plugin Sync V2 géré par VibeForge est contrôlé au démarrage et remplacé seulement s’il a changé. Relance Studio si le plugin a changé. Un fichier local non géré est conservé.
+Quand **Mise à jour prête** apparaît, enregistre ton travail, ferme les sessions de terminal et termine les demandes Studio. Depuis l’alpha 10, VibeForge ferme la connexion inactive avant de redémarrer. Clique sur **Redémarrer** puis confirme. L’installateur Windows remplace l’application et la relance. Les projets et les préférences sont conservés. Le plugin Sync V2 géré par VibeForge est contrôlé au démarrage et remplacé seulement s’il a changé. Relance Studio si le plugin a changé. Un fichier local non géré est conservé.
 
 Chaque compilation réussie de la branche `v2` reçoit un numéro unique dans GitHub Actions. Les tests précèdent la signature Sigstore du descriptif de version, qui lie la version, le commit et l’empreinte SHA-256 de l’installateur. L’application exige l’identité du workflow `v2.yml` sur `refs/heads/v2` et le fournisseur GitHub Actions. Elle vérifie la signature, le journal de transparence et le fichier téléchargé. Un test Windows rejette les modifications du descriptif et de l’installateur avant la publication dans GitHub Releases. Le flux ne nécessite aucune clé privée permanente dans le dépôt. Réserve les droits d’écriture sur `v2` aux personnes autorisées à diffuser des mises à jour. La signature Sigstore est indépendante de la signature Windows.
+
+## Alpha 10 · Connexion automatique
+
+Lance VibeForge, puis ouvre ton jeu en mode édition. Si Studio était déjà ouvert pendant l’installation du plugin, enregistre ton travail et relance Studio une fois. VibeForge reconnaît ensuite ton jeu dans les deux ordres d’ouverture. La première demande de connexion locale doit être autorisée dans Studio. [Connexion et dépannage](#connecter-studio).
 
 ## Alpha 9 · Contrôles Studio et kit de démarrage
 
@@ -24,7 +28,7 @@ Chaque compilation réussie de la branche `v2` reçoit un numéro unique dans Gi
 
 ## Alpha 6 · Vérifier, corriger et rejouer
 
-Active le serveur local dans VibeForge et ouvre ton projet dans un terminal IA. Pour un premier essai, demande à l’agent « Lis mes critères de test. Construis une porte articulée en bois avec une poignée. Vérifie les trois vues, corrige les défauts visibles et montre-moi le résultat avant tout envoi. »
+Ouvre VibeForge et ton projet dans un terminal IA. Pour un premier essai, demande à l’agent « Lis mes critères de test. Construis une porte articulée en bois avec une poignée. Vérifie les trois vues, corrige les défauts visibles et montre-moi le résultat avant tout envoi. »
 
 Les cinq guides couvrent le game design, la programmation, l’économie, la construction et la monétisation. Ils sont accessibles par `consult_expert`, les ressources et les prompts MCP. Les clients décident des outils qu’ils invoquent et doivent accepter les images pour pouvoir les examiner. Ces guides orientent l’agent déjà installé.
 
@@ -55,7 +59,7 @@ Après connexion du plugin et activation des modifications, ouvre **Versions →
 
 Les fichiers *.server.luau rejoignent ServerScriptService, *.client.luau rejoignent StarterPlayerScripts et les autres deviennent des ModuleScript dans ReplicatedStorage. Les suffixes .lua fonctionnent aussi. Chaque destination dispose de son dossier VibeForge. Les scripts synchronisés pourront s’exécuter pendant la prochaine partie. Relis le code avant confirmation et utilise une place de test. Garde toute logique confidentielle côté serveur. Les brouillons créés avec create_script restent désactivés.
 
-Active le serveur de VibeForge et le MCP officiel de Studio pour utiliser studio_native. Demande à l’agent de découvrir les outils avec discover et d’identifier la fenêtre via list_roblox_studios. Les opérations prises en charge dépendent de la version de Studio. VibeForge relaie sur confirmation les recherches, lectures de scripts, captures, consoles, commandes de test, entrées utilisateur et certaines générations. Les résultats peuvent aller au fournisseur de ton agent. Certaines générations peuvent consommer du quota. L’outil ne donne ni accès générique à Open Cloud ni exécution libre de Luau. Vérifie les permissions dans Studio. [Outils officiels](https://create.roblox.com/docs/studio/mcp).
+Active le MCP officiel de Studio pour utiliser studio_native. Demande à l’agent de découvrir les outils avec discover et d’identifier la fenêtre via list_roblox_studios. Les opérations prises en charge dépendent de la version de Studio. VibeForge relaie sur confirmation les recherches, lectures de scripts, captures, consoles, commandes de test, entrées utilisateur et certaines générations. Les résultats peuvent aller au fournisseur de ton agent. Certaines générations peuvent consommer du quota. L’outil ne donne ni accès générique à Open Cloud ni exécution libre de Luau. Vérifie les permissions dans Studio. [Outils officiels](https://create.roblox.com/docs/studio/mcp).
 
 ## Dictée locale
 
@@ -83,7 +87,7 @@ L’accueil commence vide. L’ancien historique reste local, sans réimport aut
 
 Dans **Connexion**, sélectionne uniquement les accès voulus. Le jeton d’accès reste en mémoire dans le processus de bureau. Il faut se reconnecter à expiration ou après fermeture. **Déconnecter** oublie l’accès local. Pour révoquer le consentement chez Roblox, utilise les paramètres du compte Roblox. Arrête aussi le serveur pour couper l’accès à Studio.
 
-**Actions des agents** — Active le serveur local dans VibeForge. Chaque lecture Open Cloud, envoi de fichier et modification de la scène via VibeForge demande une confirmation distincte. Un refus, la touche Échap ou 90 secondes sans réponse annulent la demande. Les lectures locales de la scène restent possibles en lecture seule. Ces protections s’appliquent aux outils VibeForge. Elles ne contrôlent pas les actions indépendantes d’un CLI exécuté avec ses propres identifiants.
+**Actions des agents** — Vérifie que la connexion locale est active. Chaque lecture Open Cloud, envoi de fichier et modification de la scène via VibeForge demande une confirmation distincte. Un refus, la touche Échap ou 90 secondes sans réponse annulent la demande. Les lectures locales de la scène restent possibles en lecture seule. Ces protections s’appliquent aux outils VibeForge. Elles ne contrôlent pas les actions indépendantes d’un CLI exécuté avec ses propres identifiants.
 
 - `roblox_read` consulte les métadonnées d’une expérience ou d’une création autorisée par son identifiant, ou vérifie une opération d’import. Indique `kind` parmi `universe`, `asset` et `operation`, puis `id` sous forme de chaîne.
 - `roblox_upload` crée un fichier sur le compte personnel connecté. Fournis un nom et un chemin relatif au projet, par exemple `models/garage.glb`. Cette version accepte les fichiers GLB, PNG, JPEG et WAV, jusqu’à 20 Mo. La demande affiche le destinataire et le chemin complet. Le fichier envoyé est celui lu avant confirmation. [Roblox traite ensuite l’import](https://create.roblox.com/docs/cloud/guides/usage-assets) et peut le refuser. Vérifie le statut de l’opération avant toute nouvelle tentative.
@@ -152,12 +156,13 @@ La détection de Studio indique seulement que son processus Windows est ouvert. 
 
 ## Connecter Studio
 
-1. Relance Studio après la première ouverture de VibeForge. Clique sur **Roblox Studio** ou sur son indicateur d’état en haut à droite, vérifie l’état du plugin, puis clique sur **Activer le serveur**.
-2. Dans Studio, ouvre **Plugins → Sync V2 → Connecter cette scène**. Autorise la requête HTTP locale si Studio la demande. Vérifie la scène avec **Lire la scène**.
-3. Le plugin démarre en lecture seule. Pour insérer une interface, une animation ou un effet depuis **Créations**, active les modifications dans le plugin, hors mode Play. Tous les agents ouverts partagent la même scène. Ne donne cet accès qu’à des projets et des agents de confiance. La lecture seule dans Studio ne limite pas l’accès des CLI aux fichiers locaux.
-4. Déconnecte le plugin ou arrête le serveur après utilisation. Sa fermeture est automatique à la sortie de VibeForge. Les scripts créés sont des brouillons sans exécution automatique.
+1. Au lancement, VibeForge installe ou actualise Sync V2 et démarre sa liaison locale. Ouvre une place en mode édition. Une installation ou un changement du plugin nécessite de relancer Studio s’il était déjà ouvert. Si Roblox le demande, autorise le plugin à communiquer avec `127.0.0.1`. Aucune clé à saisir, aucune publication nécessaire. [Aide Roblox sur les permissions HTTP des plugins](https://create.roblox.com/docs/fr-fr/cloud-services/http-service).
+2. Si plusieurs scènes attendent, clique sur l’indicateur de Studio en haut à droite et choisis la bonne fenêtre. Pour reconnaître deux scènes du même nom, ouvre **Plugins → Sync V2** et compare les six caractères. Une scène déjà connectée garde la priorité lors de l’ouverture d’une autre fenêtre. Les projets et agents ouverts partagent la scène sélectionnée.
+3. Chaque connexion démarre en lecture seule. Pour modifier la scène, ouvre **Plugins → Sync V2** et autorise les modifications. Relis et accepte chaque envoi dans VibeForge. Une perte de connexion ou un changement de scène réinitialise ces droits. La lecture seule dans Studio ne limite pas l’accès des CLI aux fichiers locaux.
+4. Si VibeForge reste fermé, le plugin espace ses tentatives locales jusqu’à huit secondes. **Mettre en pause** dans le plugin suspend la recherche dans cette scène jusqu’à reprise ou réouverture. Dans l’application, **Mettre en pause** coupe le serveur et désactive la connexion automatique pour les prochains lancements. **Reprendre la connexion** la réactive. L’option se trouve aussi dans **Paramètres → Roblox Studio**.
+5. En cas de blocage, vérifie les permissions HTTP du plugin dans Studio puis reprends la connexion. Dans VibeForge, utilise **Paramètres → Roblox Studio → Installer ou vérifier le plugin** et relance Studio. Si le port est occupé, ferme l’autre instance de VibeForge. La liaison Sync V2 est indépendante du MCP officiel de Studio et de l’association du compte Roblox.
 
-Le serveur écoute uniquement sur `127.0.0.1:49173`. Le plugin ne lance aucune requête avant la connexion. Garde privés les fichiers locaux `%LOCALAPPDATA%\Roblox\Plugins\VibeForgeSyncV2.rbxmx` et `%LOCALAPPDATA%\VibeForge2\sync.keys`. Pour retirer le plugin, ferme les deux applications puis supprime uniquement ce fichier rbxmx. Il sera réinstallé au prochain démarrage de VibeForge.
+Le serveur écoute uniquement sur `127.0.0.1:49173`. La recherche initiale utilise une preuve distincte et ne transmet ni nom de place ni code. Garde privés les fichiers locaux `%LOCALAPPDATA%\Roblox\Plugins\VibeForgeSyncV2.rbxmx` et `%LOCALAPPDATA%\VibeForge2\sync.keys`. Pour retirer le plugin, ferme les deux applications puis supprime uniquement ce fichier rbxmx. Il sera réinstallé au prochain démarrage de VibeForge.
 
 ## Développement
 

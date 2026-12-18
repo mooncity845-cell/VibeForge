@@ -1877,3 +1877,22 @@ footer .version {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+#sceneChoices:not([hidden]) {
+  display: grid;
+  gap: 6px;
+  margin: 14px auto 0;
+  max-height: 180px;
+  overflow: auto;
+}
+#sceneChoices button {
+  justify-content: flex-start;
+  padding: 11px 14px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+#sceneChoices button:disabled {
+  color: var(--mint);
+  opacity: 1;
+  background: #192b28;
+}
