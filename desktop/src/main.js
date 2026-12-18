@@ -1078,7 +1078,7 @@ async function refresh() {
   paintChecks();
   try {
     await Promise.all([detect(), verifyPlugin(), poll()]);
-    if (installation.mcp && studioOpen) {
+    if (installation.mcp && (studioOpen || connected.connected)) {
       mcpNote = "Test du serveur local…";
       paintChecks();
       try {
@@ -1117,7 +1117,7 @@ function settings(tab = "agents") {
   const out = $(".options");
   if (tab === "updates") return updater.page(out);
   if (tab === "studio") {
-    out.innerHTML = `<h1>Roblox Studio</h1><p>Le diagnostic MCP vérifie les outils annoncés par Studio. Le plugin relie la scène à tes agents.</p><div class="checks"><div>Installation <span>${installation.installed ? "Détectée" : "Non détectée"}</span></div><div>Studio MCP<span>${esc(mcpNote || (installation.mcp ? "Présent" : "Non détecté"))}</span></div><div>Plugin VibeForge<span id="settingsPlugin">${esc(pluginState())}</span></div></div><label class="control autoUpdates"><input type="checkbox" id="autoStudio" ${automatic() ? "checked" : ""}> Connexion automatique à Studio</label><p>Le plugin s’installe au démarrage. Ouvre ta scène et autorise la connexion locale si Studio le demande. Relance Studio après un changement du plugin.</p><div class="line"><button class="secondary" data-do="repair">${icon("Layers", 14)} Installer ou vérifier le plugin</button></div><div class="line"><button class="secondary" data-do="setup">${icon("RefreshCw", 14)} Diagnostic complet</button><button class="primary" data-page="game">Gérer la connexion</button><button data-do="account">Compte Roblox</button></div>`;
+    out.innerHTML = `<h1>Roblox Studio</h1><p>Le plugin VibeForge suffit pour inspecter et construire ta scène. Le serveur MCP de Studio ajoute les tests de jeu et les captures.</p><div class="checks"><div>Installation <span>${installation.installed ? "Détectée" : "Non détectée"}</span></div><div>Studio MCP<span>${esc(mcpNote || (installation.mcp ? "Présent" : "Facultatif · non détecté"))}</span></div><div>Plugin VibeForge<span id="settingsPlugin">${esc(pluginState())}</span></div></div><label class="control autoUpdates"><input type="checkbox" id="autoStudio" ${automatic() ? "checked" : ""}> Connexion automatique à Studio</label><p>Le plugin s’installe au démarrage. Ouvre ta scène et autorise la connexion locale si Studio le demande. Relance Studio après un changement du plugin.</p><div class="line"><button class="secondary" data-do="repair">${icon("Layers", 14)} Installer ou vérifier le plugin</button></div><div class="line"><button class="secondary" data-do="setup">${icon("RefreshCw", 14)} Diagnostic complet</button><button class="primary" data-page="game">Gérer la connexion</button><button data-do="account">Compte Roblox</button></div>`;
     const checkbox = $("#autoStudio");
     checkbox.onchange = async () => {
       const wanted = checkbox.checked;

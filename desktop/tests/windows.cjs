@@ -56,6 +56,13 @@ try {
   assert.equal(replies.length, requests.length);
   assert.equal(replies[1].tools.length, 34);
   assert.match(replies[0].instructions, /RemoteEvent/);
+  assert.match(replies[0].instructions, /nativeDetected/);
+  assert.match(replies[0].instructions, /Empty selection/);
+  const offline = JSON.parse(execute(["--mcp", dir],
+    JSON.stringify({jsonrpc:"2.0",id:55,method:"tools/call",params:{name:"studio_native",arguments:{tool:"discover"}}}) + "\n")).result;
+  assert.equal(offline.structuredContent.available, false);
+  assert.deepEqual(offline.structuredContent.tools, []);
+  assert.match(offline.structuredContent.workflow, /create_parts/);
   assert.ok(replies[1].tools.some((t) => t.name === "studio_output"));
   for (const reply of replies.slice(2, -1)) {
     assert.equal(reply.isError, false, reply.content[0].text);

@@ -1,4 +1,4 @@
-# VibeForge 2 · alpha 13 pour Windows x64
+# VibeForge 2 · alpha 14 pour Windows x64
 
 VibeForge rassemble des terminaux interactifs, sept générateurs paramétriques et une liaison facultative avec Roblox Studio. L’application utilise Tauri et le composant WebView2 de Windows. Elle n’embarque ni Chromium, ni les assistants, ni leurs modèles.
 
@@ -11,6 +11,14 @@ L’application consulte GitHub au démarrage puis toutes les trois heures penda
 Quand **Mise à jour prête** apparaît, enregistre ton travail, ferme les sessions de terminal et termine les demandes Studio. Depuis l’alpha 10, VibeForge ferme la connexion inactive avant de redémarrer. Clique sur **Redémarrer** puis confirme. L’installateur Windows remplace l’application et la relance. Les projets et les préférences sont conservés. Le plugin VibeForge est contrôlé au démarrage et remplacé seulement s’il a changé. Relance Studio si le plugin a changé. Un fichier local non géré est conservé.
 
 Chaque compilation réussie de la branche `v2` reçoit un numéro unique dans GitHub Actions. Les tests précèdent la signature Sigstore du descriptif de version, qui lie la version, le commit et l’empreinte SHA-256 de l’installateur. L’application exige l’identité du workflow `v2.yml` sur `refs/heads/v2` et le fournisseur GitHub Actions. Elle vérifie la signature, le journal de transparence et le fichier téléchargé. Un test Windows rejette les modifications du descriptif et de l’installateur avant la publication dans GitHub Releases. Le flux ne nécessite aucune clé privée permanente dans le dépôt. Réserve les droits d’écriture sur `v2` aux personnes autorisées à diffuser des mises à jour. La signature Sigstore est indépendante de la signature Windows.
+
+## Alpha 14 · Construire sans le serveur officiel
+
+Une sélection vide est normale quand tu commences un jeu. L’agent peut lire les objets avec `inspect_scene` puis `search_scene`, générer des fichiers avec les sept outils `forge_*` et proposer des pièces avec `create_parts`. Vérifie la scène et autorise les modifications dans le plugin, puis confirme chaque proposition.
+
+`studio_status.connected` indique si le plugin communique avec VibeForge. `nativeDetected` signale la présence du programme MCP officiel sur le disque. Si la découverte ne trouve aucun outil, l’agent reçoit une liste vide, la raison et les opérations encore possibles. La Toolbox, les captures et les tests automatiques nécessitent les outils officiels correspondants. Les fichiers GLB et WAV restent à importer séparément.
+
+Pour les outils officiels, ouvre **Assistant → … → Manage MCP Servers → Enable Studio as MCP server** dans Roblox Studio. Dans VibeForge, ouvre **Paramètres → Roblox Studio → Diagnostic complet**. Relance la session de l’agent après une mise à jour pour recharger ses outils.
 
 ## Alpha 13 · Connexion locale dans Studio
 
@@ -125,7 +133,7 @@ Dans **Connexion**, sélectionne uniquement les accès voulus. Le jeton d’acc�
 
 Les onglets gardent les sessions ouvertes pendant la navigation. La croix sur une carte retire le projet de l’historique sans supprimer son dossier. Ferme ses terminaux avant de le retirer. Les cartes indiquent les sessions locales, sans supposer de correspondance avec une place Roblox.
 
-Le diagnostic distingue la présence de Studio, son processus, le plugin et la réponse du serveur MCP. Si Studio est ouvert, VibeForge recherche StudioMCP.exe dans la dernière installation locale standard de Studio et demande la liste des outils par les flux standard. Le processus de diagnostic est fermé après le test avec un délai de réponse de six secondes. Ce test facultatif ne lance aucune action sur la scène. Les installations personnalisées ou utilisant uniquement un lanceur peuvent ne pas être reconnues. Voir la [documentation Roblox](https://create.roblox.com/docs/fr-fr/studio/mcp). Pour refaire le test, ouvre **Paramètres → Roblox Studio → Diagnostic complet**.
+Le diagnostic distingue la présence de Studio, son processus, le plugin et la réponse du serveur MCP. Si Studio est ouvert, VibeForge recherche `StudioMCP.exe` dans les dossiers Roblox et Roblox Studio de l’utilisateur et de Program Files, y compris les versions précédentes complètes. Le lanceur officiel `mcp.bat` peut départager les emplacements connus sans être exécuté. VibeForge demande la liste des outils par les flux standard. Le processus de diagnostic est fermé après le test avec un délai de réponse de six secondes. Ce test facultatif ne lance aucune action sur la scène. Les installations personnalisées ou utilisant uniquement un lanceur peuvent ne pas être reconnues. Voir la [documentation Roblox](https://create.roblox.com/docs/fr-fr/studio/mcp). Pour refaire le test, ouvre **Paramètres → Roblox Studio → Diagnostic complet**.
 
 L’étape de connexion du projet vérifie successivement le dossier, le serveur local et la liaison du plugin. **Continuer sans attendre** ouvre les agents même si Studio est fermé. Le serveur reste actif jusqu’à son arrêt manuel ou la fermeture de VibeForge.
 

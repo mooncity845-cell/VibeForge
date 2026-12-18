@@ -94,39 +94,121 @@ pub fn starter(project: &str) -> Result<usize> {
     Ok(created.len())
 }
 
-// Do not run shell wrappers, search PATH or look inside a game directory.
-fn find_in(versions: &Path) -> Option<PathBuf> {
-    let root = versions.canonicalize().ok()?;
-    fs::read_dir(&root)
-        .ok()?
-        .flatten()
-        .filter_map(|entry| {
-            let p = entry.path();
-            if !entry.file_type().ok()?.is_dir()
-                || !entry.file_name().to_string_lossy().starts_with("version-")
-            {
-                return None;
+// Never run a shell, project script or PATH lookup. The official mcp.bat
+// is only a preference among independently verified install locations.
+#[derive(Default)]
+struct Installation {
+    studio: bool,
+    helper: Option<PathBuf>,
+}
+
+fn regular(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return false;
+        } // Reparse points, including junctions.
+    }
+    meta.file_type().is_file() || meta.file_type().is_dir()
+}
+
+fn scan(roots: &[PathBuf]) -> Installation {
+    let mut result = Installation::default();
+    let mut candidates = Vec::new();
+    let mut hints = Vec::new();
+    for root in roots {
+        let Ok(root) = root.canonicalize() else {
+            continue;
+        };
+        for name in ["Roblox Studio", "Roblox"] {
+            let folder = root.join(name);
+            if !regular(&folder) || !folder.is_dir() {
+                continue;
             }
-            let studio = p.join("RobloxStudioBeta.exe");
-            if !studio.is_file() {
-                return None;
+            let bat = folder.join("mcp.bat");
+            if regular(&bat) && bat.is_file() {
+                if let Ok(file) = fs::File::open(&bat) {
+                    let mut text = String::new();
+                    if file.take(16384).read_to_string(&mut text).is_ok() {
+                        hints.push(text.to_ascii_lowercase());
+                    }
+                }
             }
-            Some((studio.metadata().ok()?.modified().ok()?, p))
+            let versions = folder.join("Versions");
+            let mut dirs = vec![folder.clone()];
+            if regular(&versions) && versions.is_dir() {
+                if let Ok(entries) = fs::read_dir(&versions) {
+                    dirs.extend(
+                        entries
+                            .flatten()
+                            .filter(|e| e.file_name().to_string_lossy().starts_with("version-"))
+                            .map(|e| e.path()),
+                    );
+                }
+            }
+            for dir in dirs {
+                if !regular(&dir) || !dir.is_dir() {
+                    continue;
+                }
+                let studio = ["RobloxStudioBeta.exe", "RobloxStudio.exe"]
+                    .iter()
+                    .map(|file| dir.join(file))
+                    .any(|path| regular(&path) && path.is_file());
+                result.studio |= studio;
+                // The modern flat Studio folder can also host the helper separately.
+                // Ignore stale version-* folders missing Studio itself.
+                if !studio && !(name == "Roblox Studio" && dir == folder) {
+                    continue;
+                }
+                let path = dir.join("StudioMCP.exe");
+                if !regular(&path) || !path.is_file() {
+                    continue;
+                }
+                let Ok(path) = path.canonicalize() else {
+                    continue;
+                };
+                if path.parent() != Some(dir.as_path()) {
+                    continue;
+                }
+                let modified = path.metadata().and_then(|m| m.modified()).ok();
+                candidates.push((studio, modified, path));
+            }
+        }
+    }
+    result.helper = candidates
+        .into_iter()
+        .max_by_key(|(studio, modified, path)| {
+            let text = path.to_string_lossy();
+            let lower = text.trim_start_matches(r"\\?\").to_ascii_lowercase();
+            let preferred = hints.iter().any(|hint| hint.contains(&lower));
+            (preferred, *studio, *modified)
         })
-        .max_by_key(|e| e.0)
-        .map(|e| e.1)
+        .map(|(_, _, path)| path);
+    result
 }
-fn installed() -> Option<PathBuf> {
-    find_in(&dirs::data_local_dir()?.join("Roblox").join("Versions"))
+
+fn installed() -> Installation {
+    let mut roots: Vec<_> = dirs::data_local_dir().into_iter().collect();
+    if cfg!(windows) {
+        for key in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(path) = std::env::var_os(key)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+            {
+                roots.push(path);
+            }
+        }
+    }
+    scan(&roots)
 }
-fn mcp_exe(p: &Path) -> Option<PathBuf> {
-    let path = p.join("StudioMCP.exe");
-    let file = fs::symlink_metadata(&path).ok()?;
-    (file.file_type().is_file() && path.canonicalize().ok()?.parent() == Some(p)).then_some(path)
-}
+
 pub fn info() -> Value {
-    let dir = installed();
-    json!({"installed":dir.is_some(),"mcp":dir.as_deref().and_then(mcp_exe).is_some()})
+    let install = installed();
+    json!({"installed":install.studio,"mcp":install.helper.is_some()})
 }
 
 fn response(r: &mut impl BufRead, id: u32) -> Result<Value> {
@@ -249,9 +331,9 @@ pub fn probe() -> Result<usize> {
 }
 pub fn native(request: Option<Value>) -> Result<Value> {
     let wait = if request.is_some() { 90 } else { 6 };
-    let dir = installed().ok_or("Studio non trouvé")?;
-    let path = mcp_exe(&dir).ok_or("StudioMCP.exe non trouvé")?;
-    let mut cmd = Command::new(path);
+    let path = installed().helper.ok_or("Serveur officiel Studio MCP introuvable. Le plugin VibeForge et les moteurs locaux restent indépendants.")?;
+    let dir = path.parent().ok_or("Dossier Studio MCP inaccessible")?;
+    let mut cmd = Command::new(&path);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -314,12 +396,39 @@ mod tests {
         assert!(create(base, "Îles RP").is_ok());
         assert!(create(base, "Îles RP").is_err());
         assert!(create(base, "../escape").is_err());
-        let p = dir.join("version-test");
-        fs::create_dir(&p).unwrap();
+        fs::remove_dir_all(dir).unwrap()
+    }
+    #[test]
+    fn studio_helper_layouts_and_launcher_preference() {
+        let dir = std::env::temp_dir().join(format!("Studio test {}", uuid::Uuid::new_v4()));
+        let roots = std::slice::from_ref(&dir);
+        let versions = dir.join("Roblox/Versions");
+        let p = versions.join("version-test");
+        fs::create_dir_all(&p).unwrap();
         fs::write(p.join("StudioMCP.exe"), "").unwrap();
-        assert!(find_in(&dir).is_none());
+        assert!(scan(roots).helper.is_none());
         fs::write(p.join("RobloxStudioBeta.exe"), "").unwrap();
-        assert!(mcp_exe(&find_in(&dir).unwrap()).is_some());
+        let exe = p.join("StudioMCP.exe").canonicalize().unwrap();
+        let new = versions.join("version-new");
+        fs::create_dir(&new).unwrap();
+        fs::write(new.join("RobloxStudio.exe"), "").unwrap();
+        assert_eq!(scan(roots).helper.as_ref(), Some(&exe));
+        let flat = dir.join("Roblox Studio");
+        fs::create_dir(&flat).unwrap();
+        fs::write(flat.join("RobloxStudio.exe"), "").unwrap();
+        fs::write(flat.join("StudioMCP.exe"), "").unwrap();
+        let modern = flat.join("StudioMCP.exe").canonicalize().unwrap();
+        let bat = dir.join("Roblox/mcp.bat");
+        fs::write(&bat, format!("@echo off\r\n\"{}\" %*", modern.display())).unwrap();
+        assert_eq!(scan(roots).helper.as_ref(), Some(&modern));
+        fs::write(&bat, format!("\"{}\"", exe.display())).unwrap();
+        assert_eq!(scan(roots).helper.as_ref(), Some(&exe));
+        fs::remove_file(exe).unwrap();
+        assert_eq!(scan(roots).helper.as_ref(), Some(&modern));
+        fs::remove_file(modern).unwrap();
+        fs::write(dir.join("StudioMCP.exe"), "").unwrap();
+        fs::write(bat, format!("\"{}\"", dir.join("StudioMCP.exe").display())).unwrap();
+        assert!(scan(roots).studio && scan(roots).helper.is_none());
         fs::remove_dir_all(dir).unwrap()
     }
     #[test]

@@ -1,7 +1,7 @@
 [
   {
     "name": "studio_status",
-    "description": "Check if VibeForge plugin is paired and writes have been authorized.",
+    "description": "Start here. connected and writes refer to the VibeForge plugin. nativeDetected only indicates an optional Studio helper. If missing, continue with inspect_scene, forge_* and approved create_parts.",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -168,7 +168,7 @@
   },
   {
     "name": "inspect_scene",
-    "description": "Inspect top level Workspace objects.",
+    "description": "Inspect top level Workspace objects through the plugin, even with no selection or native MCP. Use after scene_context.",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -1985,7 +1985,7 @@
   },
   {
     "name": "studio_native",
-    "description": "Use the local official Studio MCP server. Call discover to get supported schemas, then list_roblox_studios. Pass studio_id inside arguments for all other tools. Requires consent before each call. Generators may consume provider quota.",
+    "description": "Optional official Studio tools only. Not required for forge_*, inspect_scene or create_parts. If discover returns available=false or no tools, skip native calls and continue building through the VibeForge plugin. Otherwise call list_roblox_studios if listed. Pass studio_id inside arguments for all other tools. Requires consent before each call. Generators may consume provider quota.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
