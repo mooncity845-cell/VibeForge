@@ -1,6 +1,16 @@
-# VibeForge 2 · alpha 6 pour Windows x64
+# VibeForge 2 · alpha 7 et suivantes pour Windows x64
 
 VibeForge rassemble des terminaux interactifs, sept générateurs paramétriques et une liaison facultative avec Roblox Studio. L’application utilise Tauri et le composant WebView2 de Windows. Elle n’embarque ni Chromium, ni les assistants, ni leurs modèles.
+
+## Mises à jour automatiques
+
+Depuis l’alpha 6 ou une version antérieure, installe une dernière fois [la version Windows du canal v2](https://github.com/mooncity845-cell/VibeForge/releases). Choisis le fichier `x64-setup.exe` de la version `vf-win-` la plus récente. Windows peut afficher SmartScreen car le programme ne dispose pas d’un certificat Authenticode.
+
+L’application consulte GitHub au démarrage puis toutes les trois heures pendant son utilisation. La vérification ne transmet ni contenu de projet ni identifiants Roblox. GitHub reçoit la requête réseau. **Paramètres → Mises à jour** donne accès à l’historique, à la vérification manuelle et à l’option pour désactiver les téléchargements automatiques. Tu peux aussi cliquer sur le numéro de version en bas de la fenêtre.
+
+Quand **Mise à jour prête** apparaît, enregistre ton travail, ferme les sessions de terminal et arrête le serveur local s’il est actif. Clique sur **Redémarrer** puis confirme. L’installateur Windows remplace l’application et la relance. Les projets et les préférences sont conservés. Le plugin Sync V2 géré par VibeForge est contrôlé au démarrage et remplacé seulement s’il a changé. Relance Studio si le plugin a changé. Un fichier local non géré est conservé.
+
+Chaque compilation réussie de la branche `v2` reçoit un numéro unique dans GitHub Actions. Les tests précèdent la signature Sigstore du descriptif de version, qui lie la version, le commit et l’empreinte SHA-256 de l’installateur. L’application exige l’identité du workflow `v2.yml` sur `refs/heads/v2` et le fournisseur GitHub Actions. Elle vérifie la signature, le journal de transparence et le fichier téléchargé. Un test Windows rejette les modifications du descriptif et de l’installateur avant la publication dans GitHub Releases. Le flux ne nécessite aucune clé privée permanente dans le dépôt. Réserve les droits d’écriture sur `v2` aux personnes autorisées à diffuser des mises à jour. La signature Sigstore est indépendante de la signature Windows.
 
 ## Alpha 6 · Vérifier, corriger et rejouer
 
@@ -73,7 +83,7 @@ Dans **Connexion**, sélectionne uniquement les accès voulus. Le jeton d’acc�
 ## Démarrer
 
 1. Dans [Actions → VibeForge 2 • Windows](https://github.com/mooncity845-cell/VibeForge/actions/workflows/v2.yml?query=branch%3Av2), ouvre une compilation réussie de la branche `v2`. Connecte-toi à GitHub pour télécharger l’archive **VibeForge-2-Windows-x64**. Les archives sont conservées 30 jours.
-2. Extrais le ZIP. Vérifie la provenance de l’installateur avant de lancer le fichier `x64-setup.exe`. Cette alpha est non signée. Tu peux comparer le résultat de `Get-FileHash .\VibeForge_2.0.0-alpha.6_x64-setup.exe` avec le SHA-256 du journal de compilation. L’installation concerne ton compte Windows. Si WebView2 manque, sa récupération nécessite Internet.
+2. Extrais le ZIP. Vérifie la provenance de l’installateur avant de lancer le fichier `x64-setup.exe`. Cette alpha est non signée. Tu peux comparer le résultat de `Get-FileHash .\VibeForge_2.0.0-alpha.7_x64-setup.exe` avec le SHA-256 du journal de compilation. L’installation concerne ton compte Windows. Si WebView2 manque, sa récupération nécessite Internet.
 3. Lance VibeForge, consulte le diagnostic et clique sur **Continuer**. Ouvre un dossier existant ou choisis **Nouveau projet** pour créer un dossier local vide. Le premier lancement installe le plugin local. Pour générer des fichiers avec un agent, tu peux choisir un dossier vide et laisser le serveur éteint.
 4. Si tu as déjà un CLI installé, choisis **Ajouter un agent**. Connecte-toi dans le terminal de ce fournisseur si nécessaire. Les comptes, quotas et conditions restent ceux du fournisseur. VibeForge ne demande aucune clé API. La présence d’un exécutable ne confirme ni la connexion ni les droits de ton compte.
 

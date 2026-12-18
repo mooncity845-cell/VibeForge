@@ -1,6 +1,6 @@
 [package]
 name = "vibeforge"
-version = "2.0.0-alpha.6"
+version = "2.0.0-alpha.7"
 description = "VibeForge native Roblox creation workspace"
 edition = "2021"
 build = "build.rs"
@@ -9,6 +9,7 @@ build = "build.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+sigstore-verify = "=0.18.0"
 png = "0.18"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"

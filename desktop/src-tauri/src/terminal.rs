@@ -19,6 +19,9 @@ pub struct Session {
 #[derive(Default)]
 pub struct Sessions(Mutex<HashMap<String, Session>>);
 impl Sessions {
+    pub fn active(&self) -> bool {
+        !self.0.lock().unwrap().is_empty()
+    }
     pub fn close(&self) {
         for (_, mut s) in self.0.lock().unwrap().drain() {
             let _ = s.killer.kill();

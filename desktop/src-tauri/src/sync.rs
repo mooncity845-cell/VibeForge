@@ -82,7 +82,11 @@ pub fn install() -> Result<String> {
         }
         fs::copy(&target, config()?.join("previous-plugin.bak")).map_err(|e| e.to_string())?;
     }
-    fs::write(target, contents).map_err(|e| e.to_string())?;
+    let tmp = dir.join(format!(".vibeforge-{}.tmp", Uuid::new_v4()));
+    if let Err(e) = fs::write(&tmp, contents).and_then(|_| fs::rename(&tmp, &target)) {
+        let _ = fs::remove_file(tmp);
+        return Err(format!("Plugin conservé. Ferme Studio puis réessaie. {e}"));
+    }
     Ok("Installé · relance Studio".into())
 }
 struct Job {

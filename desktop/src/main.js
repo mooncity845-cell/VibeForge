@@ -1,3 +1,4 @@
+import { updates } from "./updates.js";
 import { compile, timelines } from "./versions.js";
 import { voice } from "./voice.js";
 import { art, coverKey } from "./covers.js";
@@ -145,7 +146,7 @@ $("#app").innerHTML = `<header>
   .join("")}</div>
 <button class="add" data-do="add" title="Ctrl Maj N">${icon("Plus", 15)} Ajouter un agent ${icon("ChevronDown", 13)}</button></nav>
 <main><section id="agents" hidden><div id="empty"><div class="welcome"><div class="heroicon">${icon("Prompt", 25)}</div><h1></h1><p></p><div id="start"></div></div></div><div id="panes"></div></section><section id="other"></section></main>
-<footer><span id="count"></span><span class="space"></span><span id="hint"></span><span class="version"></span></footer><dialog><div class="dialogtitle"><b></b>${btn("dismiss", "X", "Fermer")}</div><div id="dialogbody"></div></dialog><div id="toast" role="status"></div><div class="splash">${logo}VibeForge</div>`;
+<footer><span id="count"></span><span class="space"></span><span id="hint"></span><button id="updates" data-section="updates" hidden></button><button class="version" data-section="updates" title="Mises à jour"></button></footer><dialog><div class="dialogtitle"><b></b>${btn("dismiss", "X", "Fermer")}</div><div id="dialogbody"></div></dialog><div id="toast" role="status"></div><div class="splash">${logo}VibeForge</div>`;
 
 const modal = $("dialog");
 function notice(e) {
@@ -171,6 +172,16 @@ function show(title, html) {
   $("#dialogbody").innerHTML = html;
   if (!modal.open) modal.showModal();
 }
+const updater = updates({
+  invoke,
+  listen,
+  saved,
+  save,
+  show,
+  modal,
+  notice,
+  active: () => sessions.some((s) => !s.ended),
+});
 const vault = timelines({
   invoke,
   open,
@@ -948,6 +959,7 @@ function settings(tab = "agents") {
     ["agents", "Prompt", "Agents et terminal"],
     ["studio", "PanelsTopLeft", "Roblox Studio"],
     ["keys", "Settings2", "Raccourcis"],
+    ["updates", "RefreshCw", "Mises à jour"],
   ]
     .map(
       ([id, k, t]) =>
@@ -956,6 +968,7 @@ function settings(tab = "agents") {
     .join("")}
   <button data-do="return">← Retour</button></aside><div class="options"></div></div>`;
   const out = $(".options");
+  if (tab === "updates") return updater.page(out);
   if (tab === "studio") {
     out.innerHTML = `<h1>Roblox Studio</h1><p>Le diagnostic MCP vérifie les outils annoncés par Studio. Sync V2 assure la liaison avec tes agents.</p><div class="checks"><div>Installation <span>${installation.installed ? "Détectée" : "Non détectée"}</span></div><div>Studio MCP<span>${esc(mcpNote || (installation.mcp ? "Présent" : "Non détecté"))}</span></div><div>Plugin Sync V2<span>${esc(plugin)}</span></div></div><p>Relance Studio après l’installation du plugin. Autorise la connexion locale dans Studio si nécessaire.</p><div class="line"><button class="secondary" data-do="setup">${icon("RefreshCw", 14)} Diagnostic complet</button><button class="primary" data-page="game">Gérer la connexion</button><button data-do="account">Compte Roblox</button></div>`;
     return;
@@ -1449,6 +1462,7 @@ async function boot() {
       });
       return;
     }
+    updater.start(env.version).catch(notice);
     if (!saved("configured3")) {
       await go("setup");
       refresh().catch(notice);

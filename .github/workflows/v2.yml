@@ -7,6 +7,8 @@ permissions:
   contents: read
 jobs:
   desktop:
+    outputs:
+      version: ${{ steps.stamp.outputs.version }}
     runs-on: windows-latest
     env:
       ROBLOX_CLIENT_ID: ${{ vars.ROBLOX_CLIENT_ID }}
@@ -27,6 +29,9 @@ jobs:
         with:
           workspaces: "desktop/src-tauri -> target"
           cache-on-failure: true
+      - name: Set the Windows alpha version
+        id: stamp
+        run: node tests/version.cjs
       - run: npm ci --no-fund --no-audit
       - run: node studio/package.cjs
       - name: Native engines and Studio tests
@@ -49,6 +54,24 @@ jobs:
         if: hashFiles('desktop/src/main.js') != ''
         timeout-minutes: 3
         run: node tests/windows.cjs
+      - name: Verify the NSIS update mode in a temporary installation
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1).FullName
+          $dest = Join-Path $env:RUNNER_TEMP 'VibeForgeCI'
+          foreach ($flags in @('/S', '/S /UPDATE')) {
+            $process = Start-Process -FilePath $setup -ArgumentList "$flags /D=$dest" -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw 'NSIS installation failed' }
+            $exe = Join-Path $dest 'vibeforge.exe'
+            if ((Get-FileHash $exe).Hash -ne (Get-FileHash src-tauri/target/release/vibeforge.exe).Hash) { throw 'Installed file mismatch' }
+          }
+      - name: Keep the native verifier for the signature gate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vf-verifier
+          path: desktop/src-tauri/target/release/vibeforge.exe
+          if-no-files-found: error
+          retention-days: 1
       - name: Upload Windows installer
         if: hashFiles('desktop/src/main.js') != ''
         uses: actions/upload-artifact@v4
@@ -58,3 +81,94 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+
+  sign:
+    needs: desktop
+    if: github.repository == 'mooncity845-cell/VibeForge' && github.ref == 'refs/heads/v2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.desktop.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: VibeForge-2-Windows-x64
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+      - name: Sign release metadata using the v2 workflow identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          file="VibeForge_${VERSION}_x64-setup.exe"
+          jq -cn --arg version "$VERSION" --arg commit "$GITHUB_SHA" --arg sha256 "$(sha256sum "$file" | cut -d' ' -f1)" --argjson bytes "$(stat -c %s "$file")" \
+            '{channel:"v2-windows-x64", version:$version, commit:$commit, sha256:$sha256, bytes:$bytes}' > update.json
+          cosign sign-blob --yes --bundle update.sigstore.json update.json
+          cosign verify-blob --bundle update.sigstore.json \
+            --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com update.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vf-signature
+          path: |
+            update.json
+            update.sigstore.json
+          retention-days: 7
+          if-no-files-found: error
+
+  verify:
+    needs: sign
+    runs-on: windows-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          merge-multiple: true
+      - name: Verify with the shipped client and reject tampering
+        shell: pwsh
+        run: |
+          function Confirm-VibeForgePackage {
+            return (Start-Process -FilePath .\vibeforge.exe -ArgumentList '--verify-update' -Wait -PassThru -NoNewWindow).ExitCode
+          }
+          if ((Confirm-VibeForgePackage) -ne 0) { throw 'Client rejected signature' }
+          $exe = Get-Item *-setup.exe
+          Copy-Item $exe.FullName .\original.bin
+          [IO.File]::AppendAllText($exe.FullName, 'test')
+          if ((Confirm-VibeForgePackage) -ne 5) { throw 'Tampered installer accepted' }
+          Copy-Item .\original.bin $exe.FullName -Force
+          [IO.File]::AppendAllText((Resolve-Path update.json).Path, ' ')
+          if ((Confirm-VibeForgePackage) -ne 5) { throw 'Tampered metadata accepted' }
+
+  publish:
+    needs: [desktop, verify]
+    if: github.repository == 'mooncity845-cell/VibeForge' && github.ref == 'refs/heads/v2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.desktop.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: VibeForge-2-Windows-x64
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: vf-signature
+      - name: Publish the verified Windows prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="vf-win-$VERSION"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Version already exists, leaving it intact."
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.commit.message | split("\n")[0]' > notes.txt
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "VibeForge $VERSION · Windows x64" --notes-file notes.txt --prerelease --latest=false \
+            "VibeForge_${VERSION}_x64-setup.exe" update.json update.sigstore.json

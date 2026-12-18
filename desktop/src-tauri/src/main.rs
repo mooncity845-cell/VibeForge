@@ -9,12 +9,14 @@ mod profile;
 mod setup;
 mod sync;
 mod terminal;
+mod updates;
 mod voice;
 
 use engine::Result as VfResult;
 use serde_json::{json, Value};
 use std::sync::Arc;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
+type UpdateState = Arc<updates::Updater>;
 type SyncState = Arc<sync::Bridge>;
 #[tauri::command]
 fn plugin() -> VfResult<String> {
@@ -132,6 +134,43 @@ fn smoke_done(app: tauri::AppHandle, ready: bool) {
         app.exit(if ready { 0 } else { 2 })
     }
 }
+#[tauri::command]
+async fn check_updates(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, UpdateState>,
+) -> VfResult<Value> {
+    let service = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        service.check(|v| {
+            let _ = app.emit("vf-update-progress", v);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn apply_update(app: tauri::AppHandle, version: String) -> VfResult<()> {
+    #[cfg(windows)]
+    {
+        if app.state::<terminal::Sessions>().active() {
+            return Err("Ferme les terminaux ouverts avant de redémarrer.".into());
+        }
+        if app.state::<SyncState>().status()["running"] == true {
+            return Err(
+                "Clique sur l’état de Studio en haut puis sur « Arrêter le serveur » avant de redémarrer."
+                    .into(),
+            );
+        }
+        app.state::<UpdateState>().launch(&version)?;
+        app.exit(0);
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, version);
+        Err("Mise à jour réservée à Windows.".into())
+    }
+}
 fn main() {
     let args = std::env::args().collect::<Vec<_>>();
     if args.get(1).map(String::as_str) == Some("--mcp") {
@@ -150,12 +189,25 @@ fn main() {
         }
         return;
     }
+    if args.get(1).map(String::as_str) == Some("--verify-update") {
+        let dir = std::env::current_dir().unwrap();
+        if let Err(e) = updates::validate_package(&dir) {
+            eprintln!("{e}");
+            std::process::exit(5)
+        }
+        println!("Sigstore and installer verified");
+        return;
+    }
     let smoke = args.get(1).map(String::as_str) == Some("--smoke");
     tauri::Builder::default()
+        .manage(Arc::new(updates::Updater::default()))
         .manage(terminal::Sessions::default())
         .manage(Arc::new(sync::Bridge::default()))
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
+            if !smoke {
+                updates::cleanup()
+            }
             if smoke {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
@@ -166,6 +218,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            check_updates,
+            apply_update,
             terminal::detect,
             terminal::launch,
             terminal::input,
