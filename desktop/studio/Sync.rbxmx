@@ -25,7 +25,7 @@ local function action(txt,order)
     return create("TextButton",{Text=txt,TextColor3=theme.text,BackgroundColor3=theme.input,BorderSizePixel=0,Font=Enum.Font.GothamMedium,TextSize=13,Size=UDim2.new(1,0,0,36),LayoutOrder=order},frame)
 end
 label("VibeForge Sync",26,1)
-label("Active le serveur dans VibeForge, puis connecte cette scène. La lecture seule est activée par défaut.",62,2)
+label("Lecture seule par défaut. Les erreurs et alertes sont gardées en mémoire pendant la connexion.",62,2)
 local connectButton = action("Connecter cette scène",3)
 local writeButton = action("Modifications : désactivées",4)
 local profileButton = action("Associer mon profil",5)
@@ -93,21 +93,150 @@ local function scene()
     end
     return {placeId=game.PlaceId,objects=items}
 end
-local function audit()
-    local counts, unanchored, total={},0,0
-    local root=workspace:FindFirstChild("VibeForge")
-    if root then
-        for _,obj in ipairs(root:GetDescendants()) do
-            total+=1
-            counts[obj.ClassName]=(counts[obj.ClassName] or 0)+1
-            if obj:IsA("BasePart") and not obj.Anchored then unanchored+=1 end
+-- Narrow phase for visible planar faces of oriented blocks. Opposite normals
+-- describe a seam, not two outward faces competing for the same pixels.
+local function axes(p)
+    local f=p.CFrame
+    return {f.RightVector, f.UpVector, -f.LookVector}, {p.Size.X/2,p.Size.Y/2,p.Size.Z/2}
+end
+local function sameFace(a,b)
+    if a.Transparency>=1 or b.Transparency>=1 or not a:IsA("Part") or not b:IsA("Part")
+        or a.Shape~=Enum.PartType.Block or b.Shape~=Enum.PartType.Block then return false end
+    local x,u=axes(a)
+    local y,v=axes(b)
+    local delta=b.Position-a.Position
+    for i,n in ipairs(x) do
+        for j,m in ipairs(y) do
+            if math.abs(n:Dot(m))>0.999999 and math.abs(math.abs(delta:Dot(n))-math.abs(u[i]-v[j]))<=0.003 then
+                local ai,aj=i%3+1,(i+1)%3+1
+                local bi,bj=j%3+1,(j+1)%3+1
+                local overlap=true
+                for _,axis in ipairs({x[ai],x[aj],y[bi],y[bj]}) do
+                    local ra=math.abs(axis:Dot(x[ai]))*u[ai]+math.abs(axis:Dot(x[aj]))*u[aj]
+                    local rb=math.abs(axis:Dot(y[bi]))*v[bi]+math.abs(axis:Dot(y[bj]))*v[bj]
+                    if math.abs(delta:Dot(axis))>=ra+rb-0.003 then overlap=false break end
+                end
+                if overlap then return true end
+            end
         end
     end
-    return {generatedDescendants=total,classes=counts,unanchoredParts=unanchored}
+    return false
+end
+
+local function unsupported(p)
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances={p}
+    params.RespectCanCollide=true
+    params.CollisionGroup=p.CollisionGroup
+    local ab,half=axes(p)
+    local bottom=p.Position.Y
+    for i,n in ipairs(ab) do bottom-=math.abs(n.Y)*half[i] end
+    local function supported(x,z)
+        return workspace:Raycast(Vector3.new(x,bottom+0.06,z),Vector3.new(0,-0.21,0),params)~=nil
+    end
+    if supported(p.Position.X,p.Position.Z) then return false end
+    for _,x in ipairs({-1,1}) do
+        for _,y in ipairs({-1,1}) do
+            for _,z in ipairs({-1,1}) do
+                local corner=p.CFrame:PointToWorldSpace(Vector3.new(x*half[1],y*half[2],z*half[3]))
+                if corner.Y<=bottom+0.05 then
+                    local q=corner:Lerp(p.Position,0.02)
+                    if supported(q.X,q.Z) then return false end
+                end
+            end
+        end
+    end
+    return true
+end
+local function shortPath(p)
+    local name=p:GetFullName()
+    if #name<=180 then return name end
+    return name:sub(1,180):gsub("[\194-\244][\128-\191]*$","").."…"
+end
+local function audit(root)
+    local report={generatedDescendants=0,classes={},checked=0,unanchoredParts=0,
+        floatingCandidates=0,collisionPairs=0,zFightingCandidates=0,issues={},partial=false}
+    if not root then return report end
+    local seen={}
+    local function flag(kind,p,other)
+        report[kind]+=1
+        if #report.issues>=48 then report.partial=true return end
+        local pos=p.Position
+        table.insert(report.issues,{kind=kind,path=shortPath(p),
+            other=other and shortPath(other),position={pos.X,pos.Y,pos.Z}})
+    end
+    local params=OverlapParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.MaxParts=48
+    for i,p in ipairs(root:GetDescendants()) do
+        if i>5000 or report.checked>=400 then report.partial=true break end
+        report.generatedDescendants+=1
+        report.classes[p.ClassName]=(report.classes[p.ClassName] or 0)+1
+        if not p:IsA("BasePart") then continue end
+        report.checked+=1
+        seen[p]=true
+        if not p.Anchored then flag("unanchoredParts",p) end
+        params.FilterDescendantsInstances={p}
+        params.CollisionGroup=p.CollisionGroup
+        params.RespectCanCollide=false
+        local nearby=workspace:GetPartBoundsInBox(p.CFrame,p.Size+Vector3.new(0.01,0.01,0.01),params)
+        if #nearby==params.MaxParts then report.partial=true end
+        for _,other in ipairs(nearby) do
+            if not seen[other] and sameFace(p,other) then flag("zFightingCandidates",p,other) end
+        end
+        if p.CanCollide then
+            params.RespectCanCollide=true
+            local hits=workspace:GetPartsInPart(p,params)
+            if #hits==params.MaxParts then report.partial=true end
+            for _,other in ipairs(hits) do
+                if not seen[other] and other.CanCollide then flag("collisionPairs",p,other) end
+            end
+            if #hits==0 and unsupported(p) then flag("floatingCandidates",p) end
+        end
+        if report.checked%40==0 then task.wait() end
+    end
+    return report
+end
+
+-- Keep only the connected session's recent diagnostics in plugin memory.
+local events,sequence,listener={},0,nil
+local function clearOutput()
+    if listener then listener:Disconnect() listener=nil end
+    events={}
+    sequence=0
+end
+local function captureOutput()
+    clearOutput()
+    listener=game:GetService("LogService").MessageOut:Connect(function(message,kind)
+        if kind~=Enum.MessageType.MessageError and kind~=Enum.MessageType.MessageWarning then return end
+        local lower=string.lower(message)
+        for _,word in ipairs({"cookie","token","authorization","password","secret","api-key","apikey","api_key","roblosecurity","bearer ","https://","http://"}) do
+            if string.find(lower,word,1,true) then message="[contenu potentiellement sensible retiré]" break end
+        end
+        message=message:gsub("%c"," ")
+        if #message>512 then message=message:sub(1,512):gsub("[\194-\244][\128-\191]*$","").."…" end
+        sequence+=1
+        if #events==80 then table.remove(events,1) end
+        table.insert(events,{seq=sequence,level=kind==Enum.MessageType.MessageError and "error" or "warning",
+            time=os.time(),message=message})
+    end)
+end
+local function output(args)
+    local cursor=tonumber(args.after) or 0
+    local rows={}
+    if not args.mark then
+        for _,item in ipairs(events) do
+            if item.seq>cursor then table.insert(rows,item) end
+        end
+    end
+    return {session=studioId,placeId=game.PlaceId,cursor=sequence,count=#rows,entries=rows,
+        truncated=cursor<sequence-#events or cursor>sequence}
 end
 local handlers={}
 handlers.inspect_scene=scene
-handlers.audit_scene=audit
+handlers.audit_scene=function() return audit(workspace:FindFirstChild("VibeForge")) end
+handlers.studio_output=output
 handlers.create_parts=function(a)
     if type(a.parts)~="table" or #a.parts<1 or #a.parts>400 then error("1 à 400 pièces attendues") end
     local model=Instance.new("Model")
@@ -134,7 +263,8 @@ handlers.create_parts=function(a)
     end
     model.Parent=getRoot()
     game:GetService("Selection"):Set({model})
-    return {model=model.Name,parts=#a.parts,path=model:GetFullName()}
+    local ok,report=pcall(audit,model)
+    return {model=model.Name,parts=#a.parts,path=model:GetFullName(),audit=ok and report or {partial=true,error="Audit indisponible"}}
 end
 handlers.create_animation=function(a)
     if type(a.frames)~="table" or #a.frames<1 or #a.frames>50 then error("Frames invalides") end
@@ -476,7 +606,7 @@ handlers.create_building=function(a) return geometry(a,false) end
 local function execute(job)
     local handler=handlers[job.action]
     if not handler then error("Action inconnue") end
-    if job.action=="inspect_scene" or job.action=="audit_scene" then return handler(job.args) end
+    if job.action=="inspect_scene" or job.action=="audit_scene" or job.action=="studio_output" then return handler(job.args) end
     if not allowWrites then error("Modifications désactivées") end
     if RunService:IsRunning() then error("Arrête le test Play avant toute modification") end
     local recording=ChangeHistoryService:TryBeginRecording("VibeForge_"..job.id,"VibeForge : "..job.action)
@@ -487,6 +617,7 @@ local function execute(job)
     return result
 end
 local function disconnect()
+    clearOutput()
     active=false
     generation+=1
     allowWrites=false
@@ -506,6 +637,8 @@ local function connect()
         if reply.error then error(reply.error) end
         return reply.result
     end
+    studioId=HttpService:GenerateGUID(false)
+    captureOutput()
     active=true
     generation+=1
     local thisGeneration=generation

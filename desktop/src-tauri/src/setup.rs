@@ -52,6 +52,48 @@ pub fn create(parent: &str, name: &str) -> Result<String> {
     Ok(path.join(name).to_string_lossy().into_owned())
 }
 
+pub fn starter(project: &str) -> Result<usize> {
+    let dir = engine::project(project)?.join("ForgeKit");
+    let files = [
+        (
+            "Interface.luau",
+            include_str!("../../studio/kit/Interface.luau"),
+        ),
+        (
+            "Visits.server.luau",
+            include_str!("../../studio/kit/Visits.server.luau"),
+        ),
+        (
+            "Welcome.client.luau",
+            include_str!("../../studio/kit/Welcome.client.luau"),
+        ),
+    ];
+    // Reserve a new directory exclusively, including against existing links.
+    fs::create_dir(&dir).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            "ForgeKit existe déjà. Aucun fichier remplacé.".to_string()
+        } else {
+            format!("Création de ForgeKit impossible. {e}")
+        }
+    })?;
+    let mut created = Vec::new();
+    for (name, src) in files {
+        let path = dir.join(name);
+        let write = fs::File::create_new(&path).and_then(|mut file| {
+            created.push(path);
+            file.write_all(src.as_bytes())
+        });
+        if let Err(e) = write {
+            for p in created {
+                let _ = fs::remove_file(p);
+            }
+            let _ = fs::remove_dir(&dir);
+            return Err(format!("Écriture de ForgeKit impossible. {e}"));
+        }
+    }
+    Ok(created.len())
+}
+
 // Do not run shell wrappers, search PATH or look inside a game directory.
 fn find_in(versions: &Path) -> Option<PathBuf> {
     let root = versions.canonicalize().ok()?;
@@ -242,6 +284,25 @@ pub fn native(request: Option<Value>) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn starter_is_explicit_and_never_replaces_files() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&dir).unwrap();
+        let path = create(&dir.to_string_lossy(), "Test").unwrap();
+        assert_eq!(fs::read_dir(&path).unwrap().count(), 0);
+        assert_eq!(starter(&path).unwrap(), 3);
+        let files = crate::history::run(&path, json!({"op":"scan"})).unwrap();
+        assert_eq!(files.as_object().unwrap().len(), 3);
+        assert!(files["ForgeKit/Visits.server.luau"]
+            .as_str()
+            .unwrap()
+            .contains("UpdateAsync"));
+        let custom = Path::new(&path).join("ForgeKit/Interface.luau");
+        fs::write(&custom, "my code").unwrap();
+        assert!(starter(&path).is_err());
+        assert_eq!(fs::read_to_string(custom).unwrap(), "my code");
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn projects_do_not_escape_or_overwrite() {
         for n in ["", "a/b", "..", "aux", "LPT1.txt", "COM²", "C:\\a", "a."] {

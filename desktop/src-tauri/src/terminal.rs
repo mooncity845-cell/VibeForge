@@ -204,7 +204,7 @@ pub fn launch(
         }
         "claude" => {
             cmd.arg("--append-system-prompt");
-            cmd.arg("For Roblox projects, follow the VibeForge MCP instructions. Check review_checklist, consult_expert and use studio_playtest for verification. Respect all approval decisions.");
+            cmd.arg(crate::mcp::RULES);
             cmd.arg("--mcp-config");
             cmd.arg(json!({"mcpServers":{"vibeforge":{"command":mcp,"args":args}}}).to_string());
         }

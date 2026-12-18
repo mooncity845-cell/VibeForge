@@ -19,6 +19,10 @@ use tauri::{Emitter, Manager};
 type UpdateState = Arc<updates::Updater>;
 type SyncState = Arc<sync::Bridge>;
 #[tauri::command]
+fn starter_kit(project: String) -> VfResult<usize> {
+    setup::starter(&project)
+}
+#[tauri::command]
 fn plugin() -> VfResult<String> {
     sync::install()
 }
@@ -110,6 +114,8 @@ async fn studio(
     tauri::async_runtime::spawn_blocking(move || {
         if action == "local_result" {
             bridge.local_result(options)
+        } else if action == "studio_output" {
+            bridge.local_output(&options["session"])
         } else if action == "review" {
             bridge.review(&project, options.get("checks").cloned())
         } else if action == "insert_asset" {
@@ -229,6 +235,7 @@ fn main() {
             versions,
             voice_input,
             plugin,
+            starter_kit,
             server,
             status,
             studio_open,

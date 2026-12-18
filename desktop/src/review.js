@@ -53,6 +53,46 @@ export function mergeDialog(versions, { show, run, open, notice }) {
     }
   };
 }
+export function outputText(stream) {
+  if (stream.error) return String(stream.error);
+  const items = Array.isArray(stream.entries) ? stream.entries : [];
+  return [
+    stream.truncated &&
+      "Historique incomplet · les événements les plus anciens ont expiré.",
+    !items.length && "Aucune erreur ni alerte reçue.",
+    ...items.map(
+      (e) =>
+        `#${e.seq} · ${e.level === "error" ? "Erreur" : "Alerte"} · ${e.message}`,
+    ),
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+export function geometryText(r) {
+  const labels = {
+    unanchoredParts: "Non ancrées",
+    floatingCandidates: "Sans appui détecté",
+    collisionPairs: "Intersections",
+    zFightingCandidates: "Faces superposées",
+  };
+  return [
+    `${r.checked} pièces examinées · ${r.partial ? "Résultat partiel" : "Dossier VibeForge"}`,
+    ...Object.entries(labels).map(([k, v]) => `${v} · ${r[k]}`),
+    "",
+    ...(Array.isArray(r.issues) ? r.issues : []).map((i) =>
+      [
+        labels[i.kind],
+        i.path,
+        i.other,
+        i.position?.map((n) => Number(n).toFixed(1)).join(", "),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    ),
+  ].join("\n");
+}
+
 export async function reviewDialog({ show, request, notice, modal }) {
   const { checks = [], reports = [], images = [] } = await request({});
   const status = {
@@ -65,7 +105,7 @@ export async function reviewDialog({ show, request, notice, modal }) {
     `<form id="reviewForm"><p>Ces critères sont transmis à l’assistant du projet. Coche toi-même ce que tu as vérifié. Le serveur conserve la liste et les trois derniers rapports jusqu’à son arrêt.</p>
  <div id="checks"></div><div class="line"><button class="secondary" type="button" id="addCheck">+ Critère</button><button class="primary">Enregistrer</button></div></form>
  <h3>Rapports de la session</h3>${reports.length ? "" : "<p>Aucun test lancé pour ce projet.</p>"}
- ${reports.map((r, i) => `<details class="runReport" ${i ? "" : "open"}><summary>${status[r.verdict] || "À vérifier"} · ${esc(r.studio_id || "Studio")}</summary><p>${esc(r.error || "Les captures et les anciens messages de console restent à vérifier.")}</p>${(r.steps || []).map((s) => `<details><summary>${esc(s.tool)} · ${esc(s.status)}</summary><pre class="vfDiff">${esc([s.expect && "Attendu · " + s.expect, s.reject && "Interdit · " + s.reject, ...(s.diagnostics || []), s.excerpt].filter(Boolean).join("\n"))}</pre></details>`).join("")}${i ? "" : '<div id="evidence"></div>'}</details>`).join("")}`,
+ ${reports.map((r, i) => `<details class="runReport" ${i ? "" : "open"}><summary>${status[r.verdict] || "À vérifier"} · ${esc(r.studio_id || "Studio")}</summary><p>${esc(r.error || "Les captures et les anciens messages de console restent à vérifier.")}</p>${r.pluginOutput ? `<details open><summary>Erreurs et alertes de Sync V2</summary><pre class="vfDiff">${esc(outputText(r.pluginOutput))}</pre></details>` : ""}${(r.steps || []).map((s) => `<details><summary>${esc(s.tool)} · ${esc(s.status)}</summary><pre class="vfDiff">${esc([s.expect && "Attendu · " + s.expect, s.reject && "Interdit · " + s.reject, ...(s.diagnostics || []), s.excerpt].filter(Boolean).join("\n"))}</pre></details>`).join("")}${i ? "" : '<div id="evidence"></div>'}</details>`).join("")}`,
   );
   for (const image of images) {
     if (

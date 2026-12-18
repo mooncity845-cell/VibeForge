@@ -1,3 +1,4 @@
+import { outputText, geometryText } from "./review.js";
 import { updates } from "./updates.js";
 import { compile, timelines } from "./versions.js";
 import { voice } from "./voice.js";
@@ -374,26 +375,29 @@ function confirmPending() {
   requestId = p.id;
   const d = p.details,
     native = d.action === "native",
+    logs = native && d.title === "studio_output",
     studio = d.action === "studio" || native,
     code = d.action === "studio" && d.title === "sync_script",
     reading = d.action === "read";
-  const label = native
-    ? d.title === "playtest"
-      ? "Autoriser ce scénario de test ?"
-      : "Autoriser cet outil Studio ?"
-    : code
-      ? "Synchroniser ce fichier ?"
-      : studio
-        ? "Modifier cette scène ?"
-        : reading
-          ? "Autoriser la lecture ?"
-          : "Envoyer sur Roblox ?";
+  const label = logs
+    ? "Partager les erreurs de Studio ?"
+    : native
+      ? d.title === "playtest"
+        ? "Autoriser ce scénario de test ?"
+        : "Autoriser cet outil Studio ?"
+      : code
+        ? "Synchroniser ce fichier ?"
+        : studio
+          ? "Modifier cette scène ?"
+          : reading
+            ? "Autoriser la lecture ?"
+            : "Envoyer sur Roblox ?";
   const details = code
     ? `<p>${esc(d.args.projectName)} · ${esc(d.args.path)}</p><pre>${esc(d.args.source)}</pre>`
     : studio
       ? `<details><summary>Voir les paramètres</summary><pre>${esc(JSON.stringify(d.args, null, 2))}</pre></details>`
       : `<p class="filePath">${esc(d.path)}</p>`;
-  approval.innerHTML = `<h2>${label}</h2><p>${studio ? "Scène" : "Compte"} · <b>${esc(d.target)}</b></p><strong dir="auto">${esc(d.title)}</strong>${d.bytes ? `<p>${esc(d.kind)} · ${(d.bytes / 1024).toFixed(1)} Ko</p>` : ""}${details}<p>${native ? (d.title === "playtest" ? "Ce test peut simuler les commandes indiquées. Il lit aussi la console. L’agent recevra les résultats et les captures demandées. Vérifie la scène et les étapes." : "L’outil pourra modifier le jeu ou transmettre son résultat à l’agent. Les générations peuvent consommer ton quota.") : code ? "Les scripts client et serveur pourront s’exécuter pendant la prochaine partie." : studio ? "Cette action modifiera la scène ouverte dans Studio." : reading ? "L’agent recevra les informations renvoyées par Roblox." : "Le fichier sera envoyé sur le compte indiqué. Les limites et la modération Roblox s’appliquent."}</p><div class="line"><button autofocus class="secondary" id="deny">Refuser</button><button class="primary" id="accept">${native ? "Autoriser" : reading ? "Lire" : studio ? "Modifier" : "Envoyer"} une fois</button></div>`;
+  approval.innerHTML = `<h2>${label}</h2><p>${studio ? "Scène" : "Compte"} · <b>${esc(d.target)}</b></p><strong dir="auto">${esc(d.title)}</strong>${d.bytes ? `<p>${esc(d.kind)} · ${(d.bytes / 1024).toFixed(1)} Ko</p>` : ""}${details}<p>${logs ? "L’agent recevra les erreurs et avertissements de cette connexion. Ils peuvent contenir des informations privées." : native ? (d.title === "playtest" ? (d.outputScene ? `Le test lira aussi les nouvelles erreurs et alertes de Sync V2 dans « ${esc(d.outputScene)} ». Vérifie que c’est la même scène. ` : "") + "Ce test peut simuler les commandes indiquées. Il lit aussi la console. L’agent recevra les résultats et les captures demandées. Vérifie la scène et les étapes." : "L’outil pourra modifier le jeu ou transmettre son résultat à l’agent. Les générations peuvent consommer ton quota.") : code ? "Les scripts client et serveur pourront s’exécuter pendant la prochaine partie." : studio ? "Cette action modifiera la scène ouverte dans Studio." : reading ? "L’agent recevra les informations renvoyées par Roblox." : "Le fichier sera envoyé sur le compte indiqué. Les limites et la modération Roblox s’appliquent."}</p><div class="line"><button autofocus class="secondary" id="deny">Refuser</button><button class="primary" id="accept">${native ? "Autoriser" : reading ? "Lire" : studio ? "Modifier" : "Envoyer"} une fois</button></div>`;
   const answer = async (allow) => {
     if (requestId !== p.id) return;
     answered = p.id;
@@ -455,7 +459,7 @@ function renderEmpty() {
   $(".welcome h1").textContent = basename(project);
   $(".welcome p").textContent = "Choisis un agent pour travailler sur ton jeu.";
   $("#start").innerHTML =
-    `<button class="primary" data-do="launch">${icon("Prompt", 17)} Lancer ${providers[selected]}</button><button class="secondary" data-do="add">Changer d’agent ${icon("ChevronDown", 14)}</button>`;
+    `<button class="primary" data-do="launch">${icon("Prompt", 17)} Lancer ${providers[selected]}</button><button class="secondary" data-do="add">Changer d’agent ${icon("ChevronDown", 14)}</button><button data-do="kit" title="Créer trois fichiers locaux dans ForgeKit • visites, notifications et utilitaires UI">${icon("Layers", 15)} Ajouter le kit</button>`;
 }
 function home() {
   $("#other").innerHTML = `<div class="hub">
@@ -970,7 +974,7 @@ function settings(tab = "agents") {
   const out = $(".options");
   if (tab === "updates") return updater.page(out);
   if (tab === "studio") {
-    out.innerHTML = `<h1>Roblox Studio</h1><p>Le diagnostic MCP vérifie les outils annoncés par Studio. Sync V2 assure la liaison avec tes agents.</p><div class="checks"><div>Installation <span>${installation.installed ? "Détectée" : "Non détectée"}</span></div><div>Studio MCP<span>${esc(mcpNote || (installation.mcp ? "Présent" : "Non détecté"))}</span></div><div>Plugin Sync V2<span>${esc(plugin)}</span></div></div><p>Relance Studio après l’installation du plugin. Autorise la connexion locale dans Studio si nécessaire.</p><div class="line"><button class="secondary" data-do="setup">${icon("RefreshCw", 14)} Diagnostic complet</button><button class="primary" data-page="game">Gérer la connexion</button><button data-do="account">Compte Roblox</button></div>`;
+    out.innerHTML = `<h1>Roblox Studio</h1><p>Le diagnostic MCP vérifie les outils annoncés par Studio. Sync V2 assure la liaison avec tes agents.</p><div class="checks"><div>Installation <span>${installation.installed ? "Détectée" : "Non détectée"}</span></div><div>Studio MCP<span>${esc(mcpNote || (installation.mcp ? "Présent" : "Non détecté"))}</span></div><div>Plugin Sync V2<span>${esc(plugin)}</span></div></div><p>Sync V2 s’installe automatiquement. Ferme et relance Studio si le plugin a changé.</p><div class="line"><button class="secondary" data-do="repair">${icon("Layers", 14)} Installer ou vérifier le plugin</button></div><div class="line"><button class="secondary" data-do="setup">${icon("RefreshCw", 14)} Diagnostic complet</button><button class="primary" data-page="game">Gérer la connexion</button><button data-do="account">Compte Roblox</button></div>`;
     return;
   }
   if (tab === "keys") {
@@ -1159,7 +1163,10 @@ function updateStatus() {
         : "Arrêté";
     $("#actions").hidden = !live;
     all("[data-inspect]").forEach((b) => (b.disabled = reportPending || !live));
-    if (!live) $("#report").hidden = true;
+    if (!live || $("#report").dataset.session !== connected.session) {
+      $("#report").hidden = true;
+      $("#report").textContent = "";
+    }
   }
   const insert = $("#insert");
   if (insert)
@@ -1197,7 +1204,7 @@ function game() {
  <div>${icon("Gamepad2")} Roblox Studio <span id="detected"></span></div>
  <div>${icon("Layers")} Plugin Sync V2 <span id="pluginInfo"></span><button class="icon" title="Vérifier le plugin" data-do="repair">${icon("RefreshCw", 14)}</button></div>
  <div>${icon("Radio")} Serveur local <span id="bridge"></span></div>
- </div><div id="actions" class="line"><button class="secondary" data-inspect="inspect_scene">${icon("Layers")} Lire la scène</button><button class="secondary" data-inspect="audit_scene">${icon("Check")} Vérifier les objets</button></div><pre id="report" hidden></pre><p class="caution">Tous les agents ouverts partagent la scène connectée.</p></div>`;
+ </div><div id="actions" class="line"><button class="secondary" data-inspect="inspect_scene">${icon("Layers")} Lire la scène</button><button class="secondary" data-inspect="audit_scene">${icon("Check")} Vérifier les objets</button><button class="secondary" data-inspect="studio_output">Erreurs Studio</button></div><pre id="report" hidden></pre><p class="caution">Tous les agents ouverts partagent la scène connectée.</p></div>`;
   updateStatus();
   poll().catch(notice);
   $("#server").onclick = ({ currentTarget: b }) => toggleServer(b);
@@ -1207,15 +1214,25 @@ function game() {
         reportPending = true;
         updateStatus();
         const out = $("#report");
+        const source = connected.session;
         try {
           const r = await invoke("studio", {
             project,
             action: b.dataset.inspect,
-            options: {},
+            options:
+              b.dataset.inspect === "studio_output"
+                ? { session: connected.session }
+                : {},
           });
-          if (connected.connected) {
+          if (connected.connected && connected.session === source) {
             out.hidden = false;
-            out.textContent = JSON.stringify(r, null, 2);
+            out.dataset.session = source;
+            out.textContent =
+              b.dataset.inspect === "studio_output"
+                ? outputText(r)
+                : b.dataset.inspect === "audit_scene" && r.checked !== undefined
+                  ? geometryText(r)
+                  : JSON.stringify(r, null, 2);
           }
         } catch (e) {
           notice(e);
@@ -1389,8 +1406,22 @@ document.addEventListener("click", async (e) => {
         await detect();
         if (page === "settings") settings();
         break;
+      case "kit": {
+        if (!project) return;
+        b.disabled = true;
+        try {
+          const count = await invoke("starter_kit", { project });
+          notice(
+            `ForgeKit ajouté · ${count} fichiers locaux. Ouvre Versions pour les synchroniser.`,
+          );
+        } finally {
+          b.disabled = false;
+        }
+        break;
+      }
       case "repair":
         await verifyPlugin();
+        if (page === "settings") settings("studio");
         notice(plugin);
         break;
       case "reload":

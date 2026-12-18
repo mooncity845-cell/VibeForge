@@ -198,7 +198,10 @@ impl State {
     }
 }
 fn read_only(action: &str) -> bool {
-    matches!(action, "inspect_scene" | "audit_scene" | "studio_status")
+    matches!(
+        action,
+        "inspect_scene" | "audit_scene" | "studio_status" | "studio_output"
+    )
 }
 struct Pending {
     id: String,
@@ -249,6 +252,14 @@ fn decide(state: &Mutex<State>, id: &str, allow: bool) -> Result<()> {
         .send(allow)
         .map_err(|_| "Demande expirée.".to_string())
 }
+// Bind a console grant to one plugin connection, independently of native Studio IDs.
+fn output_target(state: &Mutex<State>, session: &Value) -> Result<(u64, String)> {
+    let st = state.lock().unwrap();
+    if !st.connected() || session != &json!(st.id) {
+        return Err("Session Sync V2 différente ou déconnectée. Relis studio_status.".into());
+    }
+    Ok((st.epoch, st.studio.clone()))
+}
 fn confirmed(state: &Mutex<State>, name: &str, args: Value) -> Result<Value> {
     if matches!(name, "check_luau" | "preview_model") {
         let id = key();
@@ -279,20 +290,53 @@ fn confirmed(state: &Mutex<State>, name: &str, args: Value) -> Result<Value> {
             json!({"checks":r.and_then(|v|v.get("checks")),"previous":r.and_then(|v|v.get("reports"))}),
         );
     }
+    if name == "studio_output" {
+        let after = args
+            .get("after")
+            .map_or(Some(0), Value::as_u64)
+            .ok_or("Curseur invalide")?;
+        let (epoch, target) = output_target(state, &args["session"])?;
+        approve(
+            state,
+            json!({"action":"native","title":"studio_output","target":target,"args":{"after":after}}),
+        )?;
+        return enqueue(state, name, json!({"after":after}), Some(epoch));
+    }
     if name == "studio_native" {
         let tool = args["tool"].as_str().ok_or("Outil absent")?;
+        let hook = if tool == "playtest" {
+            args["arguments"]
+                .get("outputSession")
+                .map(|id| output_target(state, id))
+                .transpose()?
+        } else {
+            None
+        };
         if tool != "discover" {
             let target = args["arguments"]["studio_id"]
                 .as_str()
                 .unwrap_or("Studio local");
             approve(
                 state,
-                json!({"action":"native","title":tool,"target":target,"args":args["arguments"]}),
+                json!({"action":"native","title":tool,"target":target,"args":args["arguments"],"outputScene":hook.as_ref().map(|(_,s)|s)}),
             )?;
         }
         if tool == "playtest" {
             let path = crate::engine::project(args["project"].as_str().ok_or("Projet requis")?)?;
-            let result = crate::setup::native(Some(args));
+            let baseline = if let Some((epoch, _)) = hook {
+                let v = enqueue(state, "studio_output", json!({"mark":true}), Some(epoch))?;
+                Some((
+                    epoch,
+                    v["cursor"].as_u64().ok_or("Actualise le plugin Sync V2")?,
+                ))
+            } else {
+                None
+            };
+            let mut result = crate::setup::native(Some(args));
+            if let (Ok(r), Some((epoch, after))) = (&mut result, baseline) {
+                let events = enqueue(state, "studio_output", json!({"after":after}), Some(epoch));
+                crate::lab::merge_output(r, events);
+            }
             let mut st = state.lock().unwrap();
             let board = st.reviews.entry(path).or_insert(json!({}));
             let report = match &result {
@@ -370,6 +414,7 @@ fn enqueue(state: &Mutex<State>, name: &str, args: Value, epoch: Option<u64>) ->
                 | "sync_script"
                 | "inspect_scene"
                 | "audit_scene"
+                | "studio_output"
                 | "create_road"
                 | "create_building"
         ) {
@@ -551,6 +596,18 @@ impl Bridge {
         });
         Ok(())
     }
+    pub fn local_output(&self, session: &Value) -> Result<Value> {
+        let state = self
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .ok_or("Serveur désactivé")?
+            .state
+            .clone();
+        let (epoch, _) = output_target(&state, session)?;
+        enqueue(&state, "studio_output", json!({"after":0}), Some(epoch))
+    }
     pub fn send(&self, name: &str, args: Value) -> Result<Value> {
         let state = self
             .0
@@ -591,6 +648,49 @@ pub fn remote(name: &str, args: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn output_requires_consent_and_the_same_session() {
+        let st = Arc::new(Mutex::new(State::default()));
+        let poll = json!({"id":"one","studio":"scene","writes":false});
+        st.lock().unwrap().poll(poll.clone()).unwrap();
+        assert!(confirmed(&st, "studio_output", json!({"session":"two"})).is_err());
+        for allow in [false, true] {
+            let share = st.clone();
+            let result = thread::spawn(move || {
+                confirmed(&share, "studio_output", json!({"session":"one","after":3}))
+            });
+            let id = (0..200)
+                .find_map(|_| {
+                    thread::sleep(Duration::from_millis(5));
+                    st.lock().unwrap().pending.as_ref().map(|p| p.id.clone())
+                })
+                .unwrap();
+            assert!(st.lock().unwrap().jobs.is_empty());
+            decide(&st, &id, allow).unwrap();
+            if !allow {
+                assert!(result.join().unwrap().is_err());
+                continue;
+            }
+            let job = (0..200)
+                .find_map(|_| {
+                    thread::sleep(Duration::from_millis(5));
+                    st.lock()
+                        .unwrap()
+                        .poll(poll.clone())
+                        .unwrap()
+                        .get("job")
+                        .cloned()
+                })
+                .unwrap();
+            assert_eq!(job["action"], "studio_output");
+            assert_eq!(job["args"]["after"], 3);
+            st.lock()
+                .unwrap()
+                .finish(json!({"studioId":"one","id":job["id"],"ok":true,"result":{"cursor":4}}))
+                .unwrap();
+            assert_eq!(result.join().unwrap().unwrap()["cursor"], 4);
+        }
+    }
     #[test]
     fn gated_writes_and_matching_ack() {
         let st = Arc::new(Mutex::new(State::default()));

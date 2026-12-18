@@ -251,6 +251,7 @@ export function timelines({
     $("#other").innerHTML = `<section class="vault">
  <div class="vaulthead"><h1>Versions</h1><span class="space"></span><button class="secondary" id="reloadVault" title="Actualiser">${icon("RefreshCw")}</button><button class="primary" id="saveNow">${icon("Plus")} Enregistrer</button></div>
  <div class="vaultrow"><div><b>${opts.vault ? "Dossier partagé" : "Sur cet ordinateur"}</b><p>${esc(opts.vault || "Les sauvegardes restent hors de ton projet.")}</p><small id="backupNote"></small></div><button class="secondary" id="collab">${icon("Users")} Sauvegarde et équipe</button></div>
+ <div class="vaultrow"><div><b>Kit de démarrage</b><p>Compteur de visites, notifications et utilitaires UI dans ForgeKit. Ajout local, sans écrasement.</p></div><button data-do="kit" class="secondary">${icon("Layers")} Ajouter le kit</button></div>
  <div class="vaultrow"><div><b>Code vers Studio</b><p>Fichiers Lua et Luau · validation avant chaque envoi</p><small id="watchNote"></small></div><button id="watchCode" class="secondary"></button></div>
  <div class="vaulthead"><h3>Historique ${opts.auto ? "· sauvegarde automatique" : ""}</h3><span class="space"></span><button class="secondary" id="reviewTests">Tests Studio</button><button class="secondary" id="mergeVersions" hidden>Fusionner</button></div><div id="revisionList"></div></section>`;
     $("#reviewTests").onclick = () =>
