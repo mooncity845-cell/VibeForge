@@ -100,3 +100,28 @@ for (const probe of ["--smoke", "--test-pty"]) {
     process.exitCode = 1;
   }
 }
+
+// Tauri stamps the bundled copy with the NSIS marker and restores the raw build.
+// Compare every byte, including the marker, against the expected Windows build.
+const expected = fs.readFileSync(app);
+const offset = expected.indexOf("__TAURI_BUNDLE_TYPE_VAR_UNK");
+if (offset !== -1) expected.write("__TAURI_BUNDLE_TYPE_VAR_NSS", offset, "ascii");
+const destination = fs.mkdtempSync(path.join(os.tmpdir(), "VibeForgeCI-"));
+const installed = path.join(destination, "vibeforge.exe");
+try {
+  for (const flags of [["/S"], ["/S", "/UPDATE"]]) {
+    const run = spawnSync(installer, [...flags, "/D=" + destination], {
+      timeout: 90000,
+      windowsHide: true,
+    });
+    if (run.error) throw run.error;
+    assert.equal(run.status, 0, "Installer failed " + flags.join(" "));
+    assert.ok(fs.readFileSync(installed).equals(expected), "Unexpected installed binary");
+    console.log("Verified installed client", flags.join(" "));
+    if (flags.length === 1) fs.appendFileSync(installed, "verify replacement");
+  }
+  fs.mkdirSync(path.join(root, "verified"), { recursive: true });
+  fs.copyFileSync(installed, path.join(root, "verified", "vibeforge.exe"));
+} finally {
+  fs.rmSync(destination, { recursive: true, force: true });
+}
