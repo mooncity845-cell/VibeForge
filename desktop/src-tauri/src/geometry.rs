@@ -79,7 +79,7 @@ impl Scene {
                         lo[k] = lo[k].min(p[k]);
                         hi[k] = hi[k].max(p[k]);
                     }
-                    let (u, v) = if n[1].abs() > 0.65 {
+                    let (u, v) = if name == "terrain" || n[1].abs() > 0.65 {
                         (p[0], p[2])
                     } else if n[0].abs() > n[2].abs() {
                         (p[2], -p[1])
@@ -160,7 +160,7 @@ impl Scene {
             .collect();
         let mut doc = json!({"asset":{"version":"2.0","generator":"VibeForge"},"scene":0,"scenes":[{"nodes":(0..nodes.len()).collect::<Vec<_>>()}],"nodes":nodes,"meshes":meshes,"materials":mats,"buffers":[{"byteLength":buffers.len()}],"bufferViews":views,"accessors":access});
         surfaces::animate(&mut doc, &mut buffers, &owners, hinges)?;
-        let textures = if opts["textured"] == true {
+        let textures = if opts["textured"] != false {
             surfaces::embed(&mut doc, &mut buffers)?
         } else {
             0
@@ -815,6 +815,60 @@ pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
             normal([0.; 3], dz, dx)
         })
         .collect();
+    let biome = s(a, "biome", "temperate");
+    let (sand, grass, rock, snow_line) = match biome {
+        "temperate" => (
+            [0.76, 0.63, 0.41],
+            [0.14, 0.34, 0.085],
+            [0.25, 0.23, 0.22],
+            0.8,
+        ),
+        "tropical" => (
+            [0.97, 0.83, 0.56],
+            [0.048, 0.38, 0.115],
+            [0.17, 0.15, 0.155],
+            1.3,
+        ),
+        "alpine" => (
+            [0.52, 0.48, 0.42],
+            [0.16, 0.26, 0.15],
+            [0.28, 0.31, 0.34],
+            0.52,
+        ),
+        "arid" => (
+            [0.95, 0.68, 0.32],
+            [0.72, 0.39, 0.17],
+            [0.44, 0.17, 0.068],
+            1.3,
+        ),
+        _ => return Err("Biome inconnu".into()),
+    };
+    let blend = |a: V, b: V, t: f32| -> V {
+        let f = t.clamp(0., 1.);
+        let f = f * f * (3. - 2. * f);
+        std::array::from_fn(|i| a[i] + (b[i] - a[i]) * f)
+    };
+    // Shared vertex colours avoid a visible grid at biome and shoreline transitions.
+    let colors: Vec<V> = heights
+        .iter()
+        .enumerate()
+        .map(|(i, &y)| {
+            let u = (i % stride) as f32 / r as f32;
+            let v = (i / stride) as f32 / r as f32;
+            let moisture = noise(u * 8., v * 8., seed + 17);
+            let grain = noise(u * 36., v * 36., seed + 41);
+            let rise = y + 0.045 * (grain - 0.5);
+            let low = blend(sand, grass, (rise - water - 0.012) / 0.07);
+            let land = blend(
+                low,
+                [0.94, 0.96, 1.],
+                (rise - snow_line + 0.065 * moisture) / 0.13,
+            );
+            let stone = blend(land, rock, (0.91 - normals[i][1]) / 0.25);
+            let shade = (0.71 + 0.23 * moisture + 0.19 * grain).clamp(0.55, 1.);
+            blend(stone, [0.028, 0.12, 0.14], (water - y) / 0.18).map(|c| c * shade)
+        })
+        .collect();
     let mut scene = Scene::new();
     for z in 0..r {
         for x in 0..r {
@@ -823,21 +877,19 @@ pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
             let b = pt(k + stride);
             let c = pt(k + stride + 1);
             let end = pt(k + 1);
-            let rise = heights[k];
-            let slope = normal(a, b, c)[1];
-            let shade = 0.74 + 0.25 * noise(x as f32 * 0.35, z as f32 * 0.35, seed + 17);
-            let color = if rise <= water + 0.045 {
-                [0.74, 0.61, 0.38]
-            } else if slope < 0.79 {
-                [0.24, 0.22, 0.20]
-            } else if rise > 0.79 {
-                [0.91, 0.945, 0.96]
-            } else {
-                [0.095 + 0.18 * rise, 0.25 + 0.17 * rise, 0.082]
-            };
             let ground = &mut scene.0[5];
             let start = ground.normal.len();
-            ground.quad(a, b, c, end, color.map(|v| v * shade));
+            ground.quad(a, b, c, end, colors[k]);
+            for (out, id) in ground.color[start..].chunks_exact_mut(3).zip([
+                k,
+                k + stride,
+                k + stride + 1,
+                k,
+                k + stride + 1,
+                k + 1,
+            ]) {
+                out.copy_from_slice(&colors[id]);
+            }
             if a_smooth {
                 for (out, id) in ground.normal[start..].chunks_exact_mut(3).zip([
                     k,
@@ -867,6 +919,7 @@ pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
     let (b, mut meta) = scene.finish("terrain", a, &[])?;
     meta["seed"] = json!(seed);
     meta["resolution"] = json!(r);
+    meta["biome"] = json!(biome);
     Ok((b, meta))
 }
 

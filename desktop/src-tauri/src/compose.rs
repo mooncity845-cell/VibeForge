@@ -57,7 +57,32 @@ pub(super) fn layout(a: &Value, w: f32, h: f32) -> Result<Value> {
         if !toggle.is_empty() && (kind != "button" || toggle == name) {
             return Err("Seul un bouton peut cibler un autre calque".into());
         }
-        out.push(json!({"toggle":toggle,"hidden":e["hidden"]==true,"name":name,"type":kind,"align":align,"rotation":n(e,"rotation",0.,-180.,180.)?,"color":color,"x":x,"y":y,"w":width,"h":height,"fontSize":font,"autoFit":auto,"outline":n(e,"outline",0.,0.,8.)?,"gradient":if e.get("gradient").is_some(){Some(rgb(e,"gradient",[1.;3])?)}else{None},"radius":n(e,"radius",0.,0.,100.)?,"text":s(e,"text","").chars().take(120).collect::<String>(),"value":n(e,"value",1.,0.,1.)?}))
+        let gradient = if e.get("gradient").is_some() {
+            Some(rgb(e, "gradient", [1.; 3])?)
+        } else {
+            None
+        };
+        // Choose the foreground with the better worst-case contrast across the fill.
+        let channels: V = std::array::from_fn(|i| {
+            u8::from_str_radix(&color[1 + i * 2..3 + i * 2], 16).unwrap() as f32 / 255.
+        });
+        let luminance = |c: V| {
+            let [r, g, b] = c.map(|x| {
+                if x <= 0.04045 {
+                    x / 12.92
+                } else {
+                    ((x + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        let end = gradient.unwrap_or([1.; 3]);
+        let dark = (luminance(std::array::from_fn(|i| end[i] * channels[i])) + 0.05) / 0.05;
+        let light = 1.05 / (luminance(channels) + 0.05);
+        if kind == "button" && dark.max(light) < 4.5 {
+            adjustments.push(json!({"name":name,"verifyContrast":true}));
+        }
+        out.push(json!({"toggle":toggle,"hidden":e["hidden"]==true,"name":name,"type":kind,"align":align,"rotation":n(e,"rotation",0.,-180.,180.)?,"color":color,"x":x,"y":y,"w":width,"h":height,"fontSize":font,"autoFit":auto,"outline":n(e,"outline",0.,0.,8.)?,"gradient":gradient,"gradientAngle":n(e,"gradientAngle",90.,-360.,360.)?,"textColor":if dark>light{"#000000"}else{"#FFFFFF"},"textStroke":n(e,"textStroke",0.,0.,1.)?,"radius":n(e,"radius",0.,0.,100.)?,"text":s(e,"text","").chars().take(120).collect::<String>(),"value":n(e,"value",1.,0.,1.)?}))
     }
     for el in &out {
         if el["toggle"] != "" && !out.iter().any(|x| x["name"] == el["toggle"]) {
@@ -69,6 +94,54 @@ pub(super) fn layout(a: &Value, w: f32, h: f32) -> Result<Value> {
     )
 }
 type Key = (f32, V, V);
+// Roblox CFrame.Angles uses XYZ order. Work in quaternion space between key poses.
+fn quaternion(r: V) -> [f32; 4] {
+    let [(x, a), (y, b), (z, c)] = r.map(|v| (v.to_radians() * 0.5).sin_cos());
+    [
+        x * b * c + a * y * z,
+        a * y * c - x * b * z,
+        a * b * z + x * y * c,
+        a * b * c - x * y * z,
+    ]
+}
+fn slerp(a: V, b: V, t: f32) -> V {
+    if t <= 0. {
+        return a;
+    }
+    if t >= 1. {
+        return b;
+    }
+    let u = quaternion(a);
+    let mut v = quaternion(b);
+    let dot = |l: [f32; 4], r: [f32; 4]| l.into_iter().zip(r).map(|(x, y)| x * y).sum::<f32>();
+    let mut cos = dot(u, v);
+    if cos < 0. {
+        v = v.map(|x| -x);
+        cos = -cos;
+    }
+    let (left, right) = if cos > 0.9995 {
+        (1. - t, t)
+    } else {
+        let angle = cos.acos();
+        (
+            ((1. - t) * angle).sin() / angle.sin(),
+            (t * angle).sin() / angle.sin(),
+        )
+    };
+    let q = std::array::from_fn(|i| left * u[i] + right * v[i]);
+    let size = dot(q, q).sqrt();
+    let [x, y, z, w] = q.map(|n| n / size);
+    let sy = (2. * (x * z + w * y)).clamp(-1., 1.);
+    let (rx, rz) = if sy.abs() > 0.999999 {
+        ((2. * (w * x + y * z)).atan2(1. - 2. * (x * x + z * z)), 0.)
+    } else {
+        (
+            (2. * (w * x - y * z)).atan2(1. - 2. * (x * x + y * y)),
+            (2. * (w * z - x * y)).atan2(1. - 2. * (y * y + z * z)),
+        )
+    };
+    [rx, sy.asin(), rz].map(f32::to_degrees)
+}
 fn sample(keys: &[Key], t: f32, easing: &str) -> (V, V) {
     let i = keys.partition_point(|k| k.0 < t);
     if i == 0 {
@@ -80,7 +153,7 @@ fn sample(keys: &[Key], t: f32, easing: &str) -> (V, V) {
     }
     let b = keys[i];
     let x = (t - a.0) / (b.0 - a.0);
-    let k = if easing == "smooth" {
+    let k = if matches!(easing, "smooth" | "slerp") {
         x * x * (3. - 2. * x)
     } else {
         x
@@ -112,7 +185,14 @@ fn sample(keys: &[Key], t: f32, easing: &str) -> (V, V) {
             .clamp(u.min(v), u.max(v))
         })
     };
-    (mix(|k| k.1), mix(|k| k.2))
+    (
+        if easing == "slerp" {
+            slerp(a.1, b.1, k)
+        } else {
+            mix(|k| k.1)
+        },
+        mix(|k| k.2),
+    )
 }
 pub(super) fn animate(a: &Value, rig: &str, duration: f32) -> Result<Value> {
     let joints: &[(&str, &str)] = if rig == "R15" {
@@ -183,7 +263,7 @@ pub(super) fn animate(a: &Value, rig: &str, duration: f32) -> Result<Value> {
         curves.insert(name, keys);
     }
     let easing = s(a, "easing", "smooth");
-    if !matches!(easing, "linear" | "smooth" | "cubic") {
+    if !matches!(easing, "linear" | "smooth" | "cubic" | "slerp") {
         return Err("Interpolation invalide".into());
     }
     let smooth = easing != "linear";
@@ -254,8 +334,13 @@ pub(super) fn animate(a: &Value, rig: &str, duration: f32) -> Result<Value> {
                 let f = f * f * (3. - 2. * f);
                 if let Some(keys) = curves.get(source) {
                     let (r0, p0) = sample(keys, 0., easing);
+                    if easing == "slerp" {
+                        r = slerp(r, r0, f);
+                    }
                     for k in 0..3 {
-                        r[k] += ((r0[k] - r[k] + 180.).rem_euclid(360.) - 180.) * f;
+                        if easing != "slerp" {
+                            r[k] += ((r0[k] - r[k] + 180.).rem_euclid(360.) - 180.) * f;
+                        }
                         p[k] += (p0[k] - p[k]) * f;
                     }
                 }
@@ -266,7 +351,7 @@ pub(super) fn animate(a: &Value, rig: &str, duration: f32) -> Result<Value> {
         frames.push(json!({"time":t,"poses":poses,"markers":events}))
     }
     Ok(
-        json!({"name":clean_name(a,"Animation"),"rig":rig,"duration":duration,"frames":frames,"loop":a["loop"]==true,"preset":"custom"}),
+        json!({"name":clean_name(a,"Animation"),"rig":rig,"duration":duration,"easing":easing,"frames":frames,"loop":a["loop"]==true,"preset":"custom"}),
     )
 }
 pub(super) fn effects(a: &Value) -> Result<Value> {
@@ -296,6 +381,8 @@ pub(super) fn effects(a: &Value) -> Result<Value> {
             ("size", 0.45, 0.01, 20.),
             ("endSize", 0.05, 0., 20.),
             ("spread", 35., 0., 180.),
+            ("speedVariance", 0., 0., 0.9),
+            ("lifetimeVariance", 0., 0., 0.9),
             ("light", 0.6, 0., 1.),
             ("drag", 0., 0., 15.),
             (
@@ -313,6 +400,11 @@ pub(super) fn effects(a: &Value) -> Result<Value> {
         ] {
             obj[k] = json!(n(src, k, def, min, max)?)
         }
+        let direction = s(src, "direction", "up");
+        if !matches!(direction, "up" | "down" | "left" | "right") {
+            return Err("Direction inconnue".into());
+        }
+        obj["direction"] = json!(direction);
         obj["acceleration"] = json!(vector(src, "acceleration", [0.; 3], -100., 100.)?);
         rate += n(src, "rate", 35., 1., 100.)?;
         layers.push(obj)
@@ -380,7 +472,7 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
         };
         let end = n(v, "endFrequency", hz, 20., 9000.)?;
         let pan = n(v, "pan", 0., -1., 1.)?;
-        let (rvol, lvol) = ((pan + 1.) * std::f32::consts::FRAC_PI_4).sin_cos();
+        let end_pan = n(v, "endPan", pan, -1., 1.)?;
         let gain = n(v, "gain", 0.55, 0., 1.)?;
         let attack = n(v, "attack", 0.008, 0., 5.)?.max(0.0001);
         let release = n(v, "release", 0.09, 0., 5.)?.max(0.001);
@@ -395,6 +487,27 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
         let index = n(v, "fmIndex", 3., 0., 12.)?;
         let curve = n(v, "pitchCurve", 1., 0.1, 6.)?;
         let mut phase = 0f32;
+        // Independent, phase-continuous partials for struck strings and resonating objects.
+        let modes: [(f32, f32, f32); 6] = if wave == "impact" {
+            [
+                (1., 0.48, 5.),
+                (1.47, 0.2, 8.),
+                (2.32, 0.17, 11.),
+                (3.88, 0.14, 17.),
+                (5.41, 0.09, 24.),
+                (7.7, 0.07, 36.),
+            ]
+        } else {
+            [
+                (1., 0.41, 0.32),
+                (1.0013, 0.25, 0.43),
+                (2.0008, 0.19, 0.83),
+                (3.003, 0.11, 1.9),
+                (4.008, 0.065, 3.8),
+                (6.027, 0.04, 7.),
+            ]
+        };
+        let mut phases = [0f32; 6];
         let mut string = vec![0f32; ((sr as f32 / hz).round() as usize).max(2)];
         if wave == "pluck" {
             for x in &mut string {
@@ -421,9 +534,28 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
             } else {
                 1.
             };
-            phase = (phase + pitch * (hz + (end - hz) * (t / len).powf(curve)) / sr as f32).fract();
+            let step = pitch * (hz + (end - hz) * (t / len).powf(curve)) / sr as f32;
+            phase = (phase + step).fract();
             let sine = (phase * std::f32::consts::TAU).sin();
             let y = match wave {
+                "impact" | "piano" => {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    let knock = if wave == "impact" { 0.42 } else { 0.055 };
+                    let mut sum =
+                        (seed as f32 / u32::MAX as f32 * 2. - 1.) * knock * (-155. * t).exp();
+                    for (p, (ratio, weight, damping)) in phases.iter_mut().zip(modes) {
+                        let freq = step * ratio;
+                        *p = (*p + freq).fract();
+                        let rolloff = ((0.5 - freq) * 20.).clamp(0., 1.);
+                        if rolloff > 0. {
+                            sum += (*p * std::f32::consts::TAU).sin()
+                                * weight
+                                * rolloff
+                                * (-damping * t).exp();
+                        }
+                    }
+                    sum
+                }
                 "sine" => sine,
                 "triangle" => 1. - 4. * (phase - 0.5).abs(),
                 "square" => sine.signum(),
@@ -459,9 +591,13 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
                 * ((len - t) / release).min(1.)
                 * (sustain + (1. - sustain) * (-decay * t).exp())
                 * (1. - modulation * 0.5 * (1. - (std::f32::consts::TAU * pulse * t).cos()));
-            *sample += if stereo { mono * lvol } else { mono };
             if stereo {
+                let position = pan + (end_pan - pan) * t / len;
+                let (rvol, lvol) = ((position + 1.) * std::f32::consts::FRAC_PI_4).sin_cos();
+                *sample += mono * lvol;
                 right[base + i] += mono * rvol
+            } else {
+                *sample += mono;
             }
         }
     }
@@ -609,5 +745,75 @@ fn advanced_production() {
         assert_eq!(w[22], 2);
         assert!(w[44..].chunks_exact(4).any(|s| s[0] != 0));
         assert!(w[44..].chunks_exact(4).all(|s| s[2] == 0 && s[3] == 0));
+    }
+}
+
+#[cfg(test)]
+mod fidelity {
+    use super::*;
+    #[test]
+    fn quaternion_midpoint_and_seam() {
+        let angle = slerp([0., 0., 170.], [0., 0., -170.], 0.5);
+        assert!((angle[2].abs() - 180.).abs() < 0.001);
+        let a = [42., 85., -70.];
+        let b = [-80., 41., 96.];
+        let q = quaternion(slerp(a, b, 0.5));
+        let dot = |r| {
+            quaternion(r)
+                .into_iter()
+                .zip(q)
+                .map(|(x, y)| x * y)
+                .sum::<f32>()
+                .abs()
+        };
+        assert!((dot(a) - dot(b)).abs() < 0.0001);
+        assert!(dot(a) > 0.70);
+    }
+    #[test]
+    fn layout_direction_and_ranges() {
+        let l=layout(&json!({"elements":[{"type":"button","color":"#FFFF00","gradientAngle":45,"textStroke":0.4},{"type":"button","color":"#060A09"}]}),640.,480.).unwrap();
+        assert_eq!(l["elements"][0]["textColor"], "#000000");
+        assert_eq!(l["elements"][1]["textColor"], "#FFFFFF");
+        assert_eq!(l["elements"][0]["gradientAngle"], 45.);
+        assert!(effects(&json!({"emitters":[{"direction":"bad"}]})).is_err());
+        assert!(effects(&json!({"emitters":[{"speedVariance":1}]})).is_err());
+        assert_eq!(
+            effects(&json!({"emitters":[{"direction":"down"}]})).unwrap()["emitters"][0]
+                ["direction"],
+            "down"
+        );
+    }
+    #[test]
+    fn stereo_movement_and_modal_synthesis() {
+        let mut a = json!({"duration":1,"stereo":true,"layers":[{"wave":"impact","pan":-1,"endPan":1,"frequency":130,"length":1,"decay":0}]});
+        let (w, _) = audio(&a, false).unwrap();
+        let channels = |data: &[u8]| {
+            data.chunks_exact(4).fold([0i64; 2], |acc, v| {
+                std::array::from_fn(|i| {
+                    acc[i] + (i16::from_le_bytes([v[i * 2], v[i * 2 + 1]]) as i64).abs()
+                })
+            })
+        };
+        let start = channels(&w[44..4044]);
+        let end = channels(&w[w.len() - 8000..]);
+        assert!(start[0] > start[1] && end[1] > end[0]);
+        a["layers"][0]["wave"] = json!("piano");
+        assert_ne!(audio(&a, false).unwrap().0, w);
+        a["layers"][0]["endPan"] = json!(2);
+        assert!(audio(&a, false).is_err());
+    }
+    #[test]
+    fn altitude_biomes_are_deterministic() {
+        let input = json!({"biome":"alpine","resolution":20,"textured":false});
+        let (data, meta) = geometry::terrain(&input).unwrap();
+        assert_eq!(meta["biome"], "alpine");
+        assert_eq!(geometry::terrain(&input).unwrap().0, data);
+        assert_ne!(
+            geometry::terrain(&json!({"biome":"arid","resolution":20,"textured":false}))
+                .unwrap()
+                .0,
+            data
+        );
+        assert!(geometry::terrain(&json!({"biome":"bad"})).is_err());
     }
 }

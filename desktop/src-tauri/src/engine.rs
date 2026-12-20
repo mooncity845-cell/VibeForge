@@ -798,6 +798,16 @@ mod production6 {
         assert_eq!(doc["animations"][0]["channels"][0]["target"]["node"], 1);
         assert_eq!(doc["nodes"][1]["translation"][0], -1.);
         assert_eq!(meta["textures"], 2);
+        assert_eq!(doc["images"].as_array().unwrap().len(), 4);
+        for m in doc["materials"].as_array().unwrap() {
+            assert_eq!(
+                m["normalTexture"]["index"],
+                m["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+                    .as_u64()
+                    .unwrap()
+                    + 1
+            );
+        }
         for image in doc["images"].as_array().unwrap() {
             let view = &doc["bufferViews"][image["bufferView"].as_u64().unwrap() as usize];
             let offset = 28 + len + view["byteOffset"].as_u64().unwrap() as usize;

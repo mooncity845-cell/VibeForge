@@ -42,7 +42,8 @@
         "position": [0, 0, -0.33],
         "bevel": 0.018
       }
-    ]
+    ],
+    "textured": true
   },
   "world": {
     "resolution": 120,
@@ -52,7 +53,8 @@
     "roughness": 0.45,
     "erosion": 8,
     "name": "Archipel",
-    "smoothNormals": true
+    "smoothNormals": true,
+    "biome": "tropical"
   },
   "2d": {
     "elements": [
@@ -64,7 +66,9 @@
         "w": 0.38,
         "h": 0.15,
         "color": "#193128",
-        "radius": 12
+        "radius": 12,
+        "gradientAngle": 45,
+        "gradient": [0.6, 0.7, 1]
       },
       {
         "name": "titre",
@@ -75,7 +79,8 @@
         "w": 0.38,
         "h": 0.1,
         "fontSize": 24,
-        "align": "center"
+        "align": "center",
+        "textStroke": 0.3
       },
       {
         "name": "objectif",
@@ -119,7 +124,7 @@
         ]
       }
     ],
-    "easing": "cubic"
+    "easing": "slerp"
   },
   "vfx": {
     "emitters": [
@@ -129,7 +134,10 @@
         "endColor": [1, 0.1, 0.05],
         "spread": 65,
         "opacity": 0.85,
-        "fadeIn": 0.1
+        "fadeIn": 0.1,
+        "speedVariance": 0.25,
+        "lifetimeVariance": 0.15,
+        "direction": "right"
       },
       {
         "preset": "sparks",
@@ -147,7 +155,7 @@
     "notes": [
       {
         "midi": 55,
-        "wave": "triangle",
+        "wave": "piano",
         "start": 0,
         "length": 2
       },
@@ -172,9 +180,13 @@
   "sfx": {
     "layers": [
       {
-        "wave": "noise",
+        "wave": "impact",
         "length": 0.6,
-        "decay": 9
+        "decay": 9,
+        "frequency": 150,
+        "pan": -0.7,
+        "endPan": 0.7,
+        "attack": 0.001
       },
       {
         "wave": "sine",
@@ -185,6 +197,7 @@
       }
     ],
     "duration": 1,
-    "endCutoff": 300
+    "endCutoff": 300,
+    "stereo": true
   }
 }

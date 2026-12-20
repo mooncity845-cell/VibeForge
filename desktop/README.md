@@ -1,4 +1,4 @@
-# VibeForge 2 · alpha 14 pour Windows x64
+# VibeForge 2 · alpha 15 pour Windows x64
 
 VibeForge rassemble des terminaux interactifs, sept générateurs paramétriques et une liaison facultative avec Roblox Studio. L’application utilise Tauri et le composant WebView2 de Windows. Elle n’embarque ni Chromium, ni les assistants, ni leurs modèles.
 
@@ -11,6 +11,16 @@ L’application consulte GitHub au démarrage puis toutes les trois heures penda
 Quand **Mise à jour prête** apparaît, enregistre ton travail, ferme les sessions de terminal et termine les demandes Studio. Depuis l’alpha 10, VibeForge ferme la connexion inactive avant de redémarrer. Clique sur **Redémarrer** puis confirme. L’installateur Windows remplace l’application et la relance. Les projets et les préférences sont conservés. Le plugin VibeForge est contrôlé au démarrage et remplacé seulement s’il a changé. Relance Studio si le plugin a changé. Un fichier local non géré est conservé.
 
 Chaque compilation réussie de la branche `v2` reçoit un numéro unique dans GitHub Actions. Les tests précèdent la signature Sigstore du descriptif de version, qui lie la version, le commit et l’empreinte SHA-256 de l’installateur. L’application exige l’identité du workflow `v2.yml` sur `refs/heads/v2` et le fournisseur GitHub Actions. Elle vérifie la signature, le journal de transparence et le fichier téléchargé. Un test Windows rejette les modifications du descriptif et de l’installateur avant la publication dans GitHub Releases. Le flux ne nécessite aucune clé privée permanente dans le dépôt. Réserve les droits d’écriture sur `v2` aux personnes autorisées à diffuser des mises à jour. La signature Sigstore est indépendante de la signature Windows.
+
+## Alpha 15 · Accueil et connexion Studio
+
+L’accueil affiche les projets récents et ouvre des dossiers vides. Le bouton de pause du paysage mémorise ton choix. L’application respecte la réduction des animations de Windows.
+
+En ouvrant Studio, VibeForge peut lancer son serveur MCP officiel en arrière-plan, sans fenêtre de terminal supplémentaire. La session locale réutilise le même processus pour les demandes successives. La pause ou la fermeture de VibeForge coupe la liaison. **Terminal actif** indique que le serveur a annoncé ses outils. Seule la réponse de Studio permet d’identifier la scène. Les commandes de l’agent restent soumises à confirmation.
+
+Le plugin VibeForge reste actif par défaut pour la sélection, la création de pièces, l’insertion des animations, interfaces et effets et le suivi du code. Pour utiliser uniquement le serveur officiel, active-le dans Studio, puis décoche **Paramètres → Roblox Studio → Utiliser aussi le plugin VibeForge**. Confirme et redémarre Studio. Tu peux réactiver le plugin au même endroit. En l’absence du serveur officiel, laisse le plugin actif.
+
+Les sept générateurs restent accessibles aux agents. Les GLB embarquent les textures de couleur et de relief par défaut (`textured: false` pour une ébauche légère). Les terrains mélangent les couleurs selon la pente, l’altitude et l’humidité dans quatre biomes. Les boutons adaptent le contraste et les dégradés sont orientables. L’animation propose `slerp` pour interpoler les rotations par le chemin court. Chaque émetteur de particules peut varier sa vitesse, sa durée et sa direction. Les sons ajoutent des impacts, un piano synthétisé et un déplacement stéréo. Les matériaux visibles après import dépendent des options de Studio.
 
 ## Alpha 14 · Construire sans le serveur officiel
 
@@ -126,7 +136,7 @@ Dans **Connexion**, sélectionne uniquement les accès voulus. Le jeton d’acc�
 
 1. Sur [GitHub Releases](https://github.com/mooncity845-cell/VibeForge/releases), ouvre la dernière version Windows du canal `vf-win-`. Télécharge le fichier dont le nom se termine par `x64-setup.exe`.
 2. Vérifie sa provenance et son empreinte SHA-256 avec `Get-FileHash` dans PowerShell et la valeur affichée sur GitHub. Lance l’installateur pour ton compte Windows. Si WebView2 manque, sa récupération nécessite Internet.
-3. Lance VibeForge, consulte le diagnostic et clique sur **Continuer**. Ouvre un dossier existant ou choisis **Nouveau projet** pour créer un dossier local vide. Le premier lancement installe le plugin local. Pour générer des fichiers avec un agent, tu peux choisir un dossier vide et laisser le serveur éteint.
+3. Lance VibeForge. Le diagnostic reste accessible dans les paramètres. Ouvre un dossier existant ou choisis **Nouveau projet** pour créer un dossier local vide. Le premier lancement installe le plugin local. Pour générer des fichiers avec un agent, tu peux choisir un dossier vide et laisser le serveur éteint.
 4. Si tu as déjà un CLI installé, choisis **Ajouter un agent**. Connecte-toi dans le terminal de ce fournisseur si nécessaire. Les comptes, quotas et conditions restent ceux du fournisseur. VibeForge ne demande aucune clé API. La présence d’un exécutable ne confirme ni la connexion ni les droits de ton compte.
 
 ## Accueil et diagnostic

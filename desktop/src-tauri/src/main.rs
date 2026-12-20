@@ -23,6 +23,19 @@ fn starter_kit(project: String) -> VfResult<usize> {
     setup::starter(&project)
 }
 #[tauri::command]
+fn companion(state: tauri::State<SyncState>, enable: bool) -> VfResult<String> {
+    let active = state.pause_for_update()?;
+    let result = sync::companion(enable);
+    if active {
+        state.toggle(true)?;
+    }
+    result
+}
+#[tauri::command]
+fn stop_studio_terminal() {
+    setup::stop_native();
+}
+#[tauri::command]
 fn plugin() -> VfResult<String> {
     sync::install()
 }
@@ -240,6 +253,8 @@ fn main() {
             versions,
             voice_input,
             plugin,
+            companion,
+            stop_studio_terminal,
             starter_kit,
             server,
             select_scene,
@@ -275,7 +290,9 @@ fn runtime() -> Value {
 
 #[tauri::command]
 async fn studio_install() -> Value {
-    setup::info()
+    let mut info = setup::info();
+    info["terminalOnly"] = json!(sync::terminal_only());
+    info
 }
 #[tauri::command]
 async fn test_studio_mcp() -> VfResult<usize> {

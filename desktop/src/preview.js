@@ -43,6 +43,9 @@ function screen(host, p) {
       n.style.backgroundColor = color;
       if (parseInt(color.slice(3, 5), 16) > 153) n.style.color = "#111d19";
     }
+    if (type === "button" && item.textColor) n.style.color = item.textColor;
+    if (item.textStroke)
+      n.style.textShadow = "0 0 2px rgba(0,0,0," + item.textStroke + ")";
     if (item.outline)
       n.style.outline = (item.outline * 100) / p.width + "cqw solid #ffffff73";
     if (item.gradient && ["frame", "button"].includes(type)) {
@@ -50,7 +53,13 @@ function screen(host, p) {
         Math.round(v * parseInt(color.slice(1 + i * 2, 3 + i * 2), 16)),
       );
       n.style.backgroundImage =
-        "linear-gradient(" + color + ",rgb(" + rgb.join(",") + "))";
+        "linear-gradient(" +
+        (90 + (item.gradientAngle ?? 90)) +
+        "deg," +
+        color +
+        ",rgb(" +
+        rgb.join(",") +
+        "))";
     }
     if (item.autoFit) {
       n.style.whiteSpace = "normal";
@@ -130,7 +139,16 @@ function particles(host, p) {
   const layers = (p.emitters || [p])
     .slice(0, 6)
     .map((layer) => ({ p: layer, carry: 0, cloud: [] }));
-  const extent = Math.max(3, ...layers.map(({ p }) => p.speed * p.lifetime));
+  const extent = Math.max(
+    3,
+    ...layers.map(
+      ({ p }) =>
+        p.speed *
+        p.lifetime *
+        (1 + (p.speedVariance || 0)) *
+        (1 + (p.lifetimeVariance || 0)),
+    ),
+  );
   function draw(now) {
     const dt = Math.max(0, Math.min(0.075, (now - last) / 1000));
     last = now;
@@ -156,10 +174,18 @@ function particles(host, p) {
         }
       } else layer.carry = Math.min(100, layer.carry + dt * p.rate);
       while (layer.carry >= 1 && cloud.length < 510) {
-        const angle = (Math.random() * 2 - 1) * spread,
-          speed = p.speed * (0.75 + 0.25 * Math.random());
+        const axis =
+          { up: 0, down: Math.PI, left: -Math.PI / 2, right: Math.PI / 2 }[
+            p.direction
+          ] ?? 0;
+        const angle = axis + (Math.random() * 2 - 1) * spread,
+          speed =
+            p.speed * (1 + (p.speedVariance || 0) * (2 * Math.random() - 1));
         cloud.push({
           age: 0,
+          lifetime:
+            p.lifetime *
+            (1 + (p.lifetimeVariance || 0) * (2 * Math.random() - 1)),
           x: 0,
           y: 0,
           dx: speed * Math.sin(angle),
@@ -175,7 +201,7 @@ function particles(host, p) {
       for (let i = cloud.length - 1; i >= 0; i--) {
         const s = cloud[i];
         s.age += dt;
-        const f = s.age / p.lifetime;
+        const f = s.age / s.lifetime;
         if (f >= 1) {
           cloud.splice(i, 1);
           continue;
@@ -503,9 +529,19 @@ async function scene(host, a, bytes, views) {
     slider.min = 0;
     slider.max = p.duration;
     slider.step = "0.001";
+    const q1 = new T.Quaternion(),
+      q2 = new T.Quaternion(),
+      xyz = new T.Euler();
+    const arc = (a, b, t) => {
+      q1.setFromEuler(xyz.set(...a.map(T.MathUtils.degToRad)));
+      q2.setFromEuler(xyz.set(...b.map(T.MathUtils.degToRad)));
+      xyz.setFromQuaternion(q1.slerp(q2, t));
+      return [xyz.x, xyz.y, xyz.z].map(T.MathUtils.radToDeg);
+    };
     function update() {
       if (mixer) mixer.setTime(pos);
-      else rig.pose(poseAt(p.frames, pos));
+      else
+        rig.pose(poseAt(p.frames, pos, p.easing === "slerp" ? arc : undefined));
       slider.value = pos;
       time.textContent =
         pos.toFixed(2) +

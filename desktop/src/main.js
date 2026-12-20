@@ -5,6 +5,9 @@ import { voice } from "./voice.js";
 import { art, coverKey } from "./covers.js";
 import logoURL from "../src-tauri/icons/icon.png";
 import "./style.css";
+import "./orbit.css";
+import { sky } from "./sky.js";
+import { Pause, Play } from "lucide";
 import "@xterm/xterm/css/xterm.css";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -50,6 +53,8 @@ import {
 } from "lucide";
 import { providers, modes, escapeText as esc, basename } from "./catalog.js";
 const icons = {
+  Pause,
+  Play,
   History,
   Users,
   Mic,
@@ -134,7 +139,7 @@ let installation = {},
   mcpNote = "",
   diagnosing = false;
 $("#app").innerHTML = `<header>
-<button class="brand" data-do="home" title="VibeForge · Accueil">${logo} Accueil</button><div class="tabs"></div>${btn("create", "Plus", "Nouveau projet")}
+<button class="brand" data-do="home" title="VibeForge · Accueil">${logo} VibeForge</button><div class="tabs"></div>${btn("create", "Plus", "Nouveau projet")}
 <span class="space"></span><button class="search" data-do="find">${icon("Search", 14)} Aller à… <kbd>Ctrl K</kbd></button>
 <button class="sync" data-page="game"><i class="led"></i><span>Détection…</span></button>${btn("settings", "Settings2", "Paramètres")}<button class="account" id="account" data-do="account"></button></header>
 <nav class="line" hidden><span id="sessionCount"></span><div class="switch">${Object.entries(
@@ -244,15 +249,6 @@ function personalize(p) {
     closeTab(p, true);
   };
 }
-const folderArt = `<svg class="folderArt" viewBox="0 0 160 112" fill="none" aria-hidden="true">
-<defs><linearGradient id="back" x2=".8" y2="1"><stop stop-color="#bfb1ff"/><stop offset="1" stop-color="#5035a6"/></linearGradient><linearGradient id="face" x2=".25" y2="1"><stop stop-color="#c5bfff"/><stop offset="1" stop-color="#806de0"/></linearGradient></defs>
-<ellipse cx="79" cy="92" rx="45" ry="5" fill="#060610" opacity=".38"/>
-<g transform="rotate(-7 80 53)"><path d="M37 33Q37 26 44 26H67L76 35H113Q120 35 120 42V82Q120 89 113 89H44Q37 89 37 82Z" fill="url(#back)" stroke="#c0abfa"/>
-<rect x="50" y="33" width="57" height="42" rx="4" fill="#e9e9ff" transform="rotate(13 78 54)"/>
-<path d="M42 53Q42 47 49 47H121Q128 47 125 55L120 84Q119 90 112 90H48Q42 90 42 84Z" fill="url(#face)" stroke="#d0cafa"/>
-<path d="M82 61V76M74.5 68.5H89.5" stroke="white" stroke-width="3" stroke-linecap="round"/></g>
-<path d="M125 10Q126 21 135 22Q126 23 125 33Q124 23 115 22Q124 21 125 10M24 50Q24 56 31 57Q24 58 24 65Q23 58 17 57Q23 56 24 50" fill="#b9a2ff"/></svg>`;
-
 let profile = null,
   hasClient = false,
   pairing = false,
@@ -457,6 +453,7 @@ function confirmPending() {
 }
 
 function renderHeader() {
+  document.body.dataset.page = page;
   $("nav").hidden = !project || ["settings", "setup"].includes(page);
   $(".brand").classList.toggle("chosen", page === "home");
   $(".tabs").innerHTML = projects
@@ -501,14 +498,54 @@ function renderEmpty() {
 }
 function home() {
   $("#other").innerHTML = `<div class="hub">
- <div class="banner line"><div class="tile">${icon("PanelsTopLeft", 21)}</div><div class="copy"><small>Roblox Studio</small><b id="bannerTitle"></b><p id="bannerInfo"></p></div><span class="space"></span><button class="secondary" data-page="game" id="manage"></button></div>
- <div class="line tools"><h1>Projets</h1><span class="space"></span>${btn("refresh", "RefreshCw", "Actualiser")}<button class="icon" data-do="view" id="view"></button><button data-do="open">${icon("FolderOpen")} Ouvrir un dossier</button><button class="primary" data-do="create">${icon("Plus")} Nouveau projet</button></div>
- <div id="cards"></div></div>`;
+    <section class="launchpad tools">
+      <div class="vista">${sky()}</div>
+      <div class="heroCopy">
+        <h1>Que veux-tu créer ?</h1>
+        <p>Un nouveau jeu Roblox ou la suite de ton projet.</p>
+        <div class="line"><button class="primary" data-do="create">${icon("Plus", 18)} Nouveau projet</button><button class="secondary" data-do="open">${icon("FolderOpen", 17)} Ouvrir un dossier</button></div>
+      </div>
+      <button class="motion icon"></button>
+    </section>
+    <div class="banner line"><div class="tile">${icon("Box", 22)}</div><div class="copy"><small>Roblox Studio</small><b id="bannerTitle"></b><p id="bannerInfo"></p></div><span class="space"></span><button class="secondary" data-page="game" id="manage"></button></div>
+    <div class="line recentTitle"><h2>Projets récents</h2><small id="recentTotal"></small><span class="space"></span>${btn("refresh", "RefreshCw", "Actualiser")}<button class="icon" data-do="view" id="view"></button></div>
+    <div id="cards"></div></div>`;
+  const panel = $(".launchpad"),
+    motion = $(".motion");
+  const play = () => {
+    const paused = saved("still") === true;
+    panel.classList.toggle("still", paused);
+    motion.title = paused ? "Animer le paysage" : "Suspendre l’animation";
+    motion.setAttribute("aria-label", motion.title);
+    motion.innerHTML = icon(paused ? "Play" : "Pause", 14);
+  };
+  motion.onclick = () => {
+    save("still", !saved("still"));
+    play();
+  };
+  play();
+  panel.onpointermove = (e) => {
+    if (panel.classList.contains("still")) return;
+    const rect = panel.getBoundingClientRect();
+    panel.style.setProperty(
+      "--dx",
+      ((e.clientX - rect.x) / rect.width - 0.5) * 12 + "px",
+    );
+    panel.style.setProperty(
+      "--dy",
+      ((e.clientY - rect.y) / rect.height - 0.5) * 8 + "px",
+    );
+  };
+  panel.onpointerleave = () => {
+    panel.style.removeProperty("--dx");
+    panel.style.removeProperty("--dy");
+  };
   cards();
   updateStatus();
 }
 function cards() {
   const list = projectList();
+  $("#recentTotal").textContent = list.length || "";
   $("#view").hidden = !list.length;
   $("#view").title = compact ? "Vue grille" : "Vue liste";
   $("#view").setAttribute("aria-label", $("#view").title);
@@ -518,10 +555,10 @@ function cards() {
     list
       .map((p, i) => {
         const count = activeFor(p);
-        return `<div class="card"><button class="resume" data-recent="${i}" title="${esc(p)}">${badge(p)}<span class="copy"><b>${esc(basename(p))} ${pins.has(p) ? icon("Pin", 12) : ""}</b><small class="${count ? "online" : ""}">${count ? count + (count === 1 ? " session active" : " sessions actives") : projects.includes(p) ? "Onglet ouvert" : "Projet local"}</small></span><small class="location">${esc(p)}</small></button><button data-edit="${i}" class="icon" title="Personnaliser le projet" aria-label="Options de ${esc(basename(p))}">${icon("Ellipsis", 18)}</button></div>`;
+        return `<div class="card" style="--order:${Math.min(i, 8)}"><button class="resume" data-recent="${i}" title="${esc(p)}">${badge(p)}<span class="copy"><b>${esc(basename(p))} ${pins.has(p) ? icon("Pin", 12) : ""}</b><small class="${count ? "online" : ""}">${count ? count + (count === 1 ? " session active" : " sessions actives") : projects.includes(p) ? "Onglet ouvert" : "Projet local"}</small></span><small class="location">${esc(p)}</small></button><button data-edit="${i}" class="icon" title="Personnaliser le projet" aria-label="Options de ${esc(basename(p))}">${icon("Ellipsis", 18)}</button></div>`;
       })
       .join("") ||
-    `<div class="blank"><button class="emptyaction" data-do="create" aria-label="Créer un projet">${folderArt}</button><h2>Aucun projet pour le moment</h2><p>Crée un projet vide ou ouvre un dossier existant.</p><button class="secondary" data-do="create">${icon("Plus")} Créer mon premier projet</button></div>`;
+    `<div class="blank"><button class="emptyaction" data-do="open" aria-label="Ouvrir un dossier">${icon("FolderOpen", 28)}</button><div><h2>Aucun projet récent</h2><p>Les projets que tu ouvres sur ce PC apparaîtront ici.</p></div></div>`;
 }
 
 function closeTab(p, forget = false) {
@@ -593,7 +630,11 @@ async function switchProject(path, fast = false) {
   save("recent4", recent);
   maxId = "";
   activeAsset = null;
-  await go(existing || fast || connected.connected ? "agents" : "connect");
+  await go(
+    existing || fast || connected.connected || installation.terminalOnly
+      ? "agents"
+      : "connect",
+  );
   return true;
 }
 async function choose(fast = false) {
@@ -635,6 +676,9 @@ async function setServer(enabled, b) {
     if (!state || state.running !== enabled)
       throw Error("Vérifie la connexion locale.");
     connected = state;
+    terminalError = "";
+    retryAt = 0;
+    failures = 0;
     serverError = "";
     return true;
   } catch (e) {
@@ -684,6 +728,19 @@ function connectionInfo() {
       "Connexion en cours…",
       "VibeForge associe la scène en lecture seule.",
     ];
+  if (installation.terminalOnly) {
+    if (connected.terminal?.active && connected.terminal.tools)
+      return [
+        "Terminal Studio prêt",
+        "Demande à ton agent de lister les scènes dans Studio. Le plugin est désactivé.",
+      ];
+    return [
+      "Terminal Studio",
+      studioOpen
+        ? terminalError || "Active le serveur MCP dans l’Assistant de Studio."
+        : "Ouvre Roblox Studio pour démarrer la liaison en arrière-plan.",
+    ];
+  }
   if (!pluginOK)
     return ["Vérifie le plugin", plugin || "Installation en cours…"];
   if (studioOpen)
@@ -737,6 +794,9 @@ function showState() {
   const { connected: live, running } = connected;
   const [title, info] = connectionInfo();
   if ($("#bannerTitle")) {
+    $(".banner .copy small").textContent = live
+      ? "Scène connectée"
+      : "Roblox Studio";
     $("#bannerTitle").textContent = title;
     $("#bannerInfo").textContent = info;
     $("#manage").textContent =
@@ -746,6 +806,23 @@ function showState() {
           ? "Gérer la connexion"
           : "Connexion";
     $(".banner").classList.toggle("live", !!live);
+  }
+  if ($("#termState")) {
+    const t = connected.terminal;
+    $("#termState").textContent = terminalText();
+    $("#termRetry").disabled = !!(terminalPending || !running || t?.busy);
+    $("#termRetry").title = t?.active ? "Vérifier le terminal" : "Réessayer";
+    $("#termLog").textContent = diary.join("\n") || "En attente de Studio";
+    $("#statusOrb").closest(".signal").dataset.link = live
+      ? "live"
+      : running
+        ? "waiting"
+        : "idle";
+    $("#bridgeNote").textContent =
+      terminalError ||
+      (t?.active
+        ? "Session locale en arrière-plan. Les commandes de ton agent restent soumises à ton accord."
+        : "Le terminal démarre avec Studio si le serveur MCP officiel est disponible.");
   }
   if ($("#pairInfo")) {
     $(".wire").classList.toggle("online", !!live);
@@ -992,6 +1069,7 @@ async function verifyPlugin() {
   updateStatus();
 }
 function pluginState() {
+  if (installation.terminalOnly) return "Désactivé";
   if (connected.connected) {
     if (connected.protocol < 3) return "Relance Studio";
     if (connected.pinned > 0)
@@ -1011,7 +1089,7 @@ function setup() {
   <div class="stepbar" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
   <small>Configuration de VibeForge</small>
   <div class="heroicon" id="checkIcon"></div><h1 id="checkTitle"></h1>
-  <p>Le plugin s’installe automatiquement et démarre en lecture seule. Tu peux suspendre la connexion dans les paramètres.</p>
+  <p>La liaison locale démarre en lecture seule. Tu peux la suspendre à tout moment.</p>
   <div class="checklist" aria-live="polite"></div>
   <div class="line"><button data-do="refresh" class="secondary">${icon("RefreshCw", 14)} Revérifier</button><button class="primary" data-do="done">Continuer ${icon("ArrowRight", 15)}</button></div>
   </div>`;
@@ -1078,7 +1156,11 @@ async function refresh() {
   paintChecks();
   try {
     await Promise.all([detect(), verifyPlugin(), poll()]);
-    if (installation.mcp && (studioOpen || connected.connected)) {
+    if (
+      connected.running &&
+      installation.mcp &&
+      (studioOpen || connected.connected)
+    ) {
       mcpNote = "Test du serveur local…";
       paintChecks();
       try {
@@ -1117,7 +1199,38 @@ function settings(tab = "agents") {
   const out = $(".options");
   if (tab === "updates") return updater.page(out);
   if (tab === "studio") {
-    out.innerHTML = `<h1>Roblox Studio</h1><p>Le plugin VibeForge suffit pour inspecter et construire ta scène. Le serveur MCP de Studio ajoute les tests de jeu et les captures.</p><div class="checks"><div>Installation <span>${installation.installed ? "Détectée" : "Non détectée"}</span></div><div>Studio MCP<span>${esc(mcpNote || (installation.mcp ? "Présent" : "Facultatif · non détecté"))}</span></div><div>Plugin VibeForge<span id="settingsPlugin">${esc(pluginState())}</span></div></div><label class="control autoUpdates"><input type="checkbox" id="autoStudio" ${automatic() ? "checked" : ""}> Connexion automatique à Studio</label><p>Le plugin s’installe au démarrage. Ouvre ta scène et autorise la connexion locale si Studio le demande. Relance Studio après un changement du plugin.</p><div class="line"><button class="secondary" data-do="repair">${icon("Layers", 14)} Installer ou vérifier le plugin</button></div><div class="line"><button class="secondary" data-do="setup">${icon("RefreshCw", 14)} Diagnostic complet</button><button class="primary" data-page="game">Gérer la connexion</button><button data-do="account">Compte Roblox</button></div>`;
+    out.innerHTML = `<h1>Roblox Studio</h1><p>Le plugin VibeForge suffit pour inspecter et construire ta scène. Le serveur MCP de Studio ajoute les tests de jeu et les captures.</p><div class="checks"><div>Installation <span>${installation.installed ? "Détectée" : "Non détectée"}</span></div><div>Studio MCP<span>${esc(mcpNote || (installation.mcp ? "Présent" : "Facultatif · non détecté"))}</span></div><div>Plugin VibeForge<span id="settingsPlugin">${esc(pluginState())}</span></div></div><label class="control autoUpdates"><input type="checkbox" id="autoStudio" ${automatic() ? "checked" : ""}> Connexion automatique à Studio</label><p>Dans Studio, ouvre Assistant → … → Manage MCP Servers, puis active « Enable Studio as MCP server ».</p><div class="line"><button class="secondary" data-do="repair">${icon("Layers", 14)} Installer ou vérifier le plugin</button></div><div class="line"><button class="secondary" data-do="setup">${icon("RefreshCw", 14)} Diagnostic complet</button><button class="primary" data-page="game">Gérer la connexion</button><button data-do="account">Compte Roblox</button></div>`;
+    $(".options #autoStudio")
+      .closest("label")
+      .insertAdjacentHTML(
+        "afterend",
+        `<label class="control autoUpdates"><input type="checkbox" id="companion" ${installation.terminalOnly ? "" : "checked"}> Utiliser aussi le plugin VibeForge</label><p>Le terminal officiel fonctionne en arrière-plan. Le plugin ajoute la sélection épinglée, la création de pièces et la synchronisation des scripts. Désactive-le pour utiliser le terminal seul après redémarrage de Studio.</p>`,
+      );
+    $("#companion").onchange = async (e) => {
+      const b = e.currentTarget,
+        enable = b.checked;
+      b.checked = !enable;
+      if (connected.pending || connected.terminal?.busy)
+        return notice("Termine la demande Studio en cours.");
+      show(
+        enable ? "Réactiver le plugin ?" : "Utiliser le terminal seul ?",
+        `<p>${enable ? "VibeForge réinstallera son plugin local." : "Le plugin géré sera sauvegardé puis retiré de Studio. Les outils de sélection et la synchronisation seront indisponibles."} La liaison redémarrera en lecture seule. Enregistre ton travail et relance Studio.</p><div class="line"><button data-do="dismiss">Annuler</button><button class="primary" id="confirmMode">${enable ? "Réactiver" : "Utiliser le terminal seul"}</button></div>`,
+      );
+      $("#confirmMode").onclick = async (ev) => {
+        ev.currentTarget.disabled = true;
+        try {
+          plugin = await invoke("companion", { enable });
+          await detect();
+          await poll();
+          modal.close();
+          settings("studio");
+          notice("Relance Studio pour appliquer le changement.");
+        } catch (error) {
+          modal.close();
+          notice(error);
+        }
+      };
+    };
     const checkbox = $("#autoStudio");
     checkbox.onchange = async () => {
       const wanted = checkbox.checked;
@@ -1216,6 +1329,79 @@ async function go(next) {
   } else if (page === "game") game();
   else if (page === "assets") await library();
 }
+let terminalPending = false,
+  terminalError = "",
+  retryAt = 0,
+  failures = 0;
+const diary = [];
+let lastEntry = "";
+function terminalText() {
+  const t = connected.terminal;
+  return !connected.running
+    ? "En pause"
+    : t?.busy
+      ? "En cours"
+      : t?.active && t.tools
+        ? `Actif · ${t.tools} outils annoncés`
+        : terminalPending
+          ? "Démarrage…"
+          : terminalError
+            ? "À vérifier"
+            : !installation.mcp
+              ? "Non détecté"
+              : "En attente";
+}
+function recordLink() {
+  const entry = [
+    connected.running ? "Serveur local actif" : "Serveur arrêté",
+    terminalText(),
+    connected.connected
+      ? connected.studio +
+        (connected.writes ? " · écriture autorisée" : " · lecture seule")
+      : "Aucune scène liée",
+  ].join("  /  ");
+  if (entry === lastEntry) return;
+  lastEntry = entry;
+  diary.unshift(new Date().toLocaleTimeString("fr-FR") + "   " + entry);
+  diary.splice(8);
+}
+async function wakeTerminal(force = false) {
+  if (terminalPending || !connected.running || changingServer) return;
+  if (!force) {
+    if (
+      !installation.mcp ||
+      (!studioOpen && !connected.connected) ||
+      Date.now() < retryAt ||
+      connected.terminal?.tools ||
+      diagnosing
+    )
+      return;
+  }
+  terminalPending = true;
+  terminalError = "";
+  updateStatus();
+  const ticket = revision;
+  try {
+    const tools = await invoke("test_studio_mcp");
+    if (ticket !== revision) return;
+    if (!tools)
+      throw Error(
+        "Serveur MCP non détecté. Vérifie son activation dans Studio.",
+      );
+    failures = 0;
+    retryAt = Date.now() + 4000;
+    connected.terminal = { active: true, tools };
+    mcpOK = true;
+  } catch (e) {
+    if (ticket !== revision) return;
+    terminalError = String(e?.message || e);
+    mcpOK = false;
+    retryAt = Date.now() + Math.min(60000, 4000 * 2 ** Math.min(4, failures++));
+  } finally {
+    terminalPending = false;
+    updateStatus();
+  }
+}
 let studioOpen = null,
   checking = false,
   reportPending = false;
@@ -1258,6 +1444,7 @@ async function localAnalysis(job) {
   } catch {}
 }
 function updateStatus() {
+  recordLink();
   localAnalysis(connected.analysis);
   showState();
   confirmPending();
@@ -1272,7 +1459,9 @@ function updateStatus() {
       : running
         ? connected.windows?.length > 1
           ? "Choisir la scène"
-          : "En attente de Studio"
+          : installation.terminalOnly && connected.terminal?.tools
+            ? "Terminal actif"
+            : "En attente de Studio"
         : studioOpen
           ? "Studio détecté"
           : "Roblox Studio";
@@ -1304,11 +1493,7 @@ function updateStatus() {
           ? "Non détecté"
           : "Détection indisponible";
     $("#pluginInfo").textContent = pluginState();
-    $("#bridge").textContent = live
-      ? "Connecté"
-      : running
-        ? "En attente"
-        : "Arrêté";
+    $("#bridge").textContent = live ? "Connecté" : running ? "Actif" : "Arrêté";
     $("#actions").hidden = !live;
     all("[data-inspect]").forEach((b) => (b.disabled = reportPending || !live));
     if (!live || $("#report").dataset.session !== connected.session) {
@@ -1332,10 +1517,21 @@ async function poll() {
     if (!connected.connected || studioOpen === null)
       studioOpen = await invoke("studio_open").catch(() => null);
     if (revision !== current) return;
+    if (
+      studioOpen === false &&
+      !connected.connected &&
+      connected.terminal?.active &&
+      !connected.terminal.busy
+    ) {
+      await invoke("stop_studio_terminal").catch(() => {});
+      if (revision !== current) return;
+      connected.terminal = { active: false };
+    }
     if (!studioOpen && !connected.connected) {
       mcpOK = false;
       mcpNote = "";
     }
+    if (connected.running) void wakeTerminal();
     if (before && !connected.connected && !modal.open)
       notice("Studio déconnecté");
     if (!before && connected.connected && !modal.open) {
@@ -1354,14 +1550,16 @@ async function poll() {
 }
 function game() {
   $("#other").innerHTML =
-    `${!project ? '<button class="backHome" data-do="home">← Accueil</button>' : ""}<div class="game"><div id="statusOrb">${icon("Gamepad2", 32)}</div><h1 id="liveLabel"></h1><p id="liveName"></p>
- <div id="sceneChoices" hidden></div><button id="server" class="secondary"></button><div class="checks">
+    `<div class="game"><div class="studioTitle line"><button class="icon" data-do="return" title="Retour">${icon("ArrowRight", 19)}</button><strong>Roblox Studio</strong><span class="space"></span><button data-section="studio">${icon("Settings2", 15)} Paramètres</button></div><div class="studioGrid"><div class="signal" data-link="idle"><div class="linkArt"><div class="sender">${logo}</div><div class="transit"><i></i><i></i><i></i></div><div id="statusOrb">${icon("Box", 32)}</div></div><h1 id="liveLabel"></h1><p id="liveName"></p>
+ <div id="sceneChoices" hidden></div><button id="server" class="secondary"></button></div><section class="linkDetails"><h2>Connexion locale</h2><div class="checks">
  <div>${icon("Gamepad2")} Roblox Studio <span id="detected"></span></div>
+ <div>${icon("Prompt")} Terminal Studio <span id="termState"></span><button id="termRetry" class="icon" aria-label="Vérifier le terminal">${icon("RefreshCw", 14)}</button></div>
  <div>${icon("Layers")} Plugin VibeForge <span id="pluginInfo"></span><button class="icon" title="Vérifier le plugin" data-do="repair">${icon("RefreshCw", 14)}</button></div>
  <div>${icon("Radio")} Serveur local <span id="bridge"></span></div>
- </div><div id="actions" class="line"><button class="secondary" data-inspect="inspect_scene">${icon("Layers")} Lire la scène</button><button class="secondary" data-inspect="audit_scene">${icon("Check")} Vérifier les objets</button><button class="secondary" data-inspect="studio_output">Erreurs Studio</button></div><pre id="report" hidden></pre><p class="caution">Tous les agents ouverts partagent la scène connectée.</p></div>`;
+ </div><p id="bridgeNote"></p><details class="sessionLog"><summary>Journal de connexion</summary><pre id="termLog"></pre></details></section></div><div id="actions" class="line"><button class="secondary" data-inspect="inspect_scene">${icon("Layers")} Lire la scène</button><button class="secondary" data-inspect="audit_scene">${icon("Check")} Vérifier les objets</button><button class="secondary" data-inspect="studio_output">Erreurs Studio</button></div><pre id="report" hidden></pre><p class="caution">Tous les agents ouverts partagent la scène connectée.</p></div>`;
   updateStatus();
   poll().catch(notice);
+  $("#termRetry").onclick = () => wakeTerminal(true);
   $("#server").onclick = ({ currentTarget: b }) => toggleServer(b);
   all("[data-inspect]").forEach(
     (b) =>
@@ -1650,13 +1848,9 @@ async function boot() {
     }
     updater.start(env.version).catch(notice);
     if (automatic()) await setServer(true);
-    if (!saved("configured3")) {
-      await go("setup");
-      refresh().catch(notice);
-    } else {
-      await go("home");
-      await Promise.all([detect(), verifyPlugin(), poll()]);
-    }
+    await go("home");
+    await Promise.all([detect(), verifyPlugin(), poll()]);
+    void wakeTerminal();
     timer = setInterval(() => {
       vault.tick().catch(notice);
       if (

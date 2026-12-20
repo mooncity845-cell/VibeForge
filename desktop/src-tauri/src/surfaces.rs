@@ -1,6 +1,6 @@
 //! Embedded, tileable surface maps and rigid GLB motion. No network resources.
 use super::*;
-fn tile(material: &str) -> Result<Vec<u8>> {
+fn tile(material: &str) -> Result<[Vec<u8>; 2]> {
     let mut pixels = Vec::new();
     let mut seed = 0x9a37_u32;
     for y in 0..128 {
@@ -29,13 +29,37 @@ fn tile(material: &str) -> Result<Vec<u8>> {
             pixels.push(tint.clamp(0., 255.) as u8)
         }
     }
+    // Central differences on the torus keep the height derivative continuous at tile boundaries.
+    let relief = match material {
+        "stone" => 1.65,
+        "wood" => 1.25,
+        "aluminium" => 0.65,
+        "paint" => 0.35,
+        _ => 0.9,
+    };
+    let mut normals = Vec::with_capacity(128 * 128 * 3);
+    let at = |x: usize, y: usize| pixels[(y % 128) * 128 + x % 128] as f32 * relief / 255.;
+    for y in 0..128 {
+        for x in 0..128 {
+            let dx = at(x + 127, y) - at(x + 1, y);
+            let dy = at(x, y + 1) - at(x, y + 127);
+            let scale = 127.5 / (dx * dx + dy * dy + 1.).sqrt();
+            normals.extend([dx, dy, 1.].map(|v| (127.5 + v * scale).round() as u8));
+        }
+    }
+    Ok([
+        encode(&pixels, png::ColorType::Grayscale)?,
+        encode(&normals, png::ColorType::Rgb)?,
+    ])
+}
+fn encode(pixels: &[u8], kind: png::ColorType) -> Result<Vec<u8>> {
     let mut out = vec![];
     {
         let mut encoder = png::Encoder::new(&mut out, 128, 128);
-        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_color(kind);
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header().map_err(err)?;
-        writer.write_image_data(&pixels).map_err(err)?;
+        writer.write_image_data(pixels).map_err(err)?;
         writer.finish().map_err(err)?;
     }
     Ok(out)
@@ -53,18 +77,20 @@ pub(super) fn embed(doc: &mut Value, buf: &mut Vec<u8>) -> Result<usize> {
             j
         } else {
             let j = images.len();
-            let map = tile(&material)?;
-            let views = doc["bufferViews"].as_array_mut().unwrap();
-            images.push(json!({"name":material,"bufferView":views.len(),"mimeType":"image/png"}));
-            textures.push(json!({"source":j}));
-            views.push(json!({"buffer":0,"byteOffset":buf.len(),"byteLength":map.len()}));
-            buf.extend(map);
-            while buf.len() % 4 != 0 {
-                buf.push(0)
+            for (kind, map) in ["albedo", "normal"].into_iter().zip(tile(&material)?) {
+                let views = doc["bufferViews"].as_array_mut().unwrap();
+                images.push(json!({"name":format!("{material}_{kind}"),"bufferView":views.len(),"mimeType":"image/png"}));
+                textures.push(json!({"source":textures.len()}));
+                views.push(json!({"buffer":0,"byteOffset":buf.len(),"byteLength":map.len()}));
+                buf.extend(map);
+                while buf.len() % 4 != 0 {
+                    buf.push(0)
+                }
             }
             ids.insert(material, j);
             j
         };
+        doc["materials"][i]["normalTexture"] = json!({"index":id+1});
         doc["materials"][i]["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index":id});
     }
     if !images.is_empty() {

@@ -214,7 +214,15 @@ pub fn info() -> Value {
 fn response(r: &mut impl BufRead, id: u32) -> Result<Value> {
     for _ in 0..64 {
         let mut line = String::new();
-        if r.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
+        let limit = 14 * 1024 * 1024;
+        let size = Read::by_ref(r)
+            .take(limit)
+            .read_line(&mut line)
+            .map_err(|e| e.to_string())?;
+        if size as u64 >= limit {
+            return Err("Réponse Studio trop volumineuse".into());
+        }
+        if size == 0 {
             break;
         }
         let Ok(msg) = serde_json::from_str::<Value>(&line) else {
@@ -253,8 +261,7 @@ const NATIVE: &[&str] = &[
     "generate_avatar",
     "insert_asset",
 ];
-fn exchange(input: impl Read, mut out: impl Write, request: Option<Value>) -> Result<Value> {
-    let mut r = BufReader::new(input.take(14 * 1024 * 1024));
+fn initialize(mut r: &mut impl BufRead, out: &mut impl Write) -> Result<Value> {
     let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"VibeForge","version":env!("CARGO_PKG_VERSION")}}});
     writeln!(out, "{init}")
         .and_then(|_| out.flush())
@@ -280,8 +287,17 @@ fn exchange(input: impl Read, mut out: impl Write, request: Option<Value>) -> Re
     if count == 0 {
         return Err("Aucun outil annoncé par Studio MCP.".into());
     }
+    Ok(tools)
+}
+fn transact(
+    mut r: &mut impl BufRead,
+    out: &mut impl Write,
+    tools: &Value,
+    seq: &mut u32,
+    request: Option<Value>,
+) -> Result<Value> {
     let Some(args) = request else {
-        return Ok(json!(count));
+        return Ok(json!(tools["tools"].as_array().unwrap().len()));
     };
     let name = args["tool"].as_str().ok_or("Nom d’outil manquant")?;
     let available: Vec<_> = tools["tools"]
@@ -291,14 +307,13 @@ fn exchange(input: impl Read, mut out: impl Write, request: Option<Value>) -> Re
         .filter(|t| NATIVE.contains(&t["name"].as_str().unwrap_or("")))
         .collect();
     if name == "playtest" {
-        let mut seq = 2;
         return crate::lab::scenario(&args["arguments"], &available, |tool, params| {
-            seq += 1;
-            let msg = json!({"jsonrpc":"2.0","id":seq,"method":"tools/call","params":{"name":tool,"arguments":params}});
+            *seq += 1;
+            let msg = json!({"jsonrpc":"2.0","id":*seq,"method":"tools/call","params":{"name":tool,"arguments":params}});
             writeln!(out, "{msg}")
                 .and_then(|_| out.flush())
                 .map_err(|e| e.to_string())?;
-            response(&mut r, seq)
+            response(&mut r, *seq)
         });
     }
     if name == "discover" {
@@ -316,11 +331,18 @@ fn exchange(input: impl Read, mut out: impl Write, request: Option<Value>) -> Re
     {
         return Err("Choisis un studio_id explicite".into());
     }
-    let msg = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":name,"arguments":params}});
+    *seq += 1;
+    let msg = json!({"jsonrpc":"2.0","id":*seq,"method":"tools/call","params":{"name":name,"arguments":params}});
     writeln!(out, "{msg}")
         .and_then(|_| out.flush())
         .map_err(|e| e.to_string())?;
-    response(&mut r, 3)
+    response(&mut r, *seq)
+}
+#[cfg(test)]
+fn exchange(input: impl Read, mut out: impl Write, request: Option<Value>) -> Result<Value> {
+    let mut r = BufReader::new(input);
+    let tools = initialize(&mut r, &mut out)?;
+    transact(&mut r, &mut out, &tools, &mut 2, request)
 }
 #[cfg(test)]
 fn handshake(input: impl Read, out: impl Write) -> Result<usize> {
@@ -329,9 +351,30 @@ fn handshake(input: impl Read, out: impl Write) -> Result<usize> {
 pub fn probe() -> Result<usize> {
     Ok(native(None)?.as_u64().unwrap_or(0) as usize)
 }
-pub fn native(request: Option<Value>) -> Result<Value> {
-    let wait = if request.is_some() { 90 } else { 6 };
-    let path = installed().helper.ok_or("Serveur officiel Studio MCP introuvable. Le plugin VibeForge et les moteurs locaux restent indépendants.")?;
+// A single stdio client owns both pipes. Serialize calls, never replay a
+// mutation after a broken connection. Stopping Studio interrupts a pending read.
+use std::sync::{mpsc, Mutex};
+type Task = (Option<Value>, mpsc::Sender<Result<Value>>);
+struct Terminal {
+    child: std::process::Child,
+    tx: mpsc::SyncSender<Task>,
+    worker: std::thread::JoinHandle<()>,
+    count: usize,
+    since: std::time::Instant,
+}
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+static TERMINAL: Mutex<Option<Terminal>> = Mutex::new(None);
+static SERIAL: Mutex<()> = Mutex::new(());
+static PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn start() -> Result<Terminal> {
+    let path = installed()
+        .helper
+        .ok_or("Studio MCP introuvable. La liaison par plugin reste disponible.")?;
     let dir = path.parent().ok_or("Dossier Studio MCP inaccessible")?;
     let mut cmd = Command::new(&path);
     #[cfg(windows)]
@@ -346,21 +389,142 @@ pub fn native(request: Option<Value>) -> Result<Value> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| e.to_string())?;
-    let result = (|| {
-        let input = child.stdout.take().ok_or("Sortie indisponible")?;
-        let out = child.stdin.take().ok_or("Entrée indisponible")?;
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::Builder::new()
-            .spawn(move || {
-                let _ = tx.send(exchange(input, out, request));
-            })
-            .map_err(|e| e.to_string())?;
-        rx.recv_timeout(Duration::from_secs(wait))
-            .map_err(|_| "Studio MCP ne répond pas. Vérifie son activation dans Studio.")?
-    })();
-    let _ = child.kill();
-    let _ = child.wait();
+    let input = child.stdout.take().unwrap();
+    let mut out = child.stdin.take().unwrap();
+    let (tx, rx) = mpsc::sync_channel::<Task>(1);
+    let worker = std::thread::Builder::new()
+        .name("studio-stdio".into())
+        .spawn(move || {
+            let mut r = BufReader::new(input);
+            let Ok((first, reply)) = rx.recv() else {
+                return;
+            };
+            let tools = match initialize(&mut r, &mut out) {
+                Ok(tools) => tools,
+                Err(e) => {
+                    let _ = reply.send(Err(e));
+                    return;
+                }
+            };
+            let mut seq = 2;
+            for (request, reply) in std::iter::once((first, reply)).chain(rx) {
+                let response = transact(&mut r, &mut out, &tools, &mut seq, request);
+                let broken = response.is_err();
+                if reply.send(response).is_err() || broken {
+                    break;
+                }
+            }
+        })
+        .map_err(|e| {
+            let _ = child.kill();
+            let _ = child.wait();
+            e.to_string()
+        })?;
+    Ok(Terminal {
+        child,
+        worker,
+        tx,
+        count: 0,
+        since: std::time::Instant::now(),
+    })
+}
+pub fn pause_native(paused: bool) {
+    let mut slot = TERMINAL.lock().unwrap();
+    PAUSED.store(paused, std::sync::atomic::Ordering::Release);
+    if paused {
+        slot.take();
+    }
+}
+pub fn stop_native() {
+    TERMINAL.lock().unwrap().take();
+}
+fn prune(slot: &mut Option<Terminal>) {
+    if slot
+        .as_mut()
+        .is_some_and(|t| t.worker.is_finished() || !matches!(t.child.try_wait(), Ok(None)))
+    {
+        slot.take();
+    }
+}
+pub fn terminal_status() -> Value {
+    let mut slot = TERMINAL.lock().unwrap();
+    prune(&mut slot);
+    match slot.as_ref() {
+        Some(t) => {
+            json!({"active":true,"tools":t.count,"uptime":t.since.elapsed().as_secs(),"busy":SERIAL.try_lock().is_err()})
+        }
+        None => json!({"active":false}),
+    }
+}
+pub fn native(request: Option<Value>) -> Result<Value> {
+    let _call = SERIAL
+        .try_lock()
+        .map_err(|_| "Studio traite déjà une demande.")?;
+    let probe = request.is_none();
+    let (tx, rx) = mpsc::channel();
+    let pid = {
+        let mut slot = TERMINAL.lock().unwrap();
+        if PAUSED.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("Connexion en pause".into());
+        }
+        prune(&mut slot);
+        if slot.is_none() {
+            *slot = Some(start()?);
+        }
+        let t = slot.as_ref().unwrap();
+        t.tx.try_send((request, tx))
+            .map_err(|_| "Session Studio interrompue.")?;
+        t.child.id()
+    };
+    let result = rx
+        .recv_timeout(Duration::from_secs(if probe { 8 } else { 90 }))
+        .unwrap_or_else(|_| {
+            Err("Studio ne répond pas. Vérifie le serveur MCP dans Assistant.".into())
+        });
+    let mut slot = TERMINAL.lock().unwrap();
+    if let Some(t) = slot.as_mut().filter(|t| t.child.id() == pid) {
+        if let Ok(ref value) = result {
+            if probe {
+                t.count = value.as_u64().unwrap_or(0) as usize
+            }
+        } else {
+            slot.take();
+        }
+    } else {
+        return Err("Session Studio terminée.".into());
+    }
     result
+}
+#[test]
+fn one_handshake_for_successive_requests() {
+    let stream = [
+        json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}}}),
+        json!({"tools":[{"name":"list_roblox_studios","inputSchema":{}}]}),
+        json!({"content":[{"type":"text","text":"first"}]}),
+        json!({"content":[{"type":"text","text":"second"}]}),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, r)| format!("{}\n", json!({"jsonrpc":"2.0","id":i+1,"result":r})))
+    .collect::<String>();
+    let mut input = BufReader::new(stream.as_bytes());
+    let mut out = vec![];
+    let tools = initialize(&mut input, &mut out).unwrap();
+    let mut seq = 2;
+    for label in ["first", "second"] {
+        let result = transact(
+            &mut input,
+            &mut out,
+            &tools,
+            &mut seq,
+            Some(json!({"tool":"list_roblox_studios"})),
+        )
+        .unwrap();
+        assert_eq!(result["content"][0]["text"], label);
+    }
+    let log = String::from_utf8(out).unwrap();
+    assert_eq!(log.matches("tools/list").count(), 1);
+    assert_eq!(log.matches("tools/call").count(), 2);
 }
 
 #[cfg(test)]

@@ -67,7 +67,35 @@ fn discovery(secret: &str) -> String {
         .map(|b| format!("{b:02x}"))
         .collect()
 }
+pub fn terminal_only() -> bool {
+    config().is_ok_and(|p| p.join("terminal-only").is_file())
+}
+pub fn companion(enable: bool) -> Result<String> {
+    let marker = config()?.join("terminal-only");
+    if enable {
+        if marker.exists() {
+            fs::remove_file(&marker).map_err(|e| e.to_string())?;
+        }
+        return install();
+    }
+    let file = dirs::data_local_dir()
+        .ok_or("Profil introuvable")?
+        .join("Roblox/Plugins/VibeForgeSyncV2.rbxmx");
+    if file.exists() {
+        let old = fs::read_to_string(&file).map_err(|e| e.to_string())?;
+        if !old.contains("-- VibeForge Sync 2 managed plugin") {
+            return Err("Le plugin local personnalisé a été conservé.".into());
+        }
+        fs::copy(&file, config()?.join("previous-plugin.bak")).map_err(|e| e.to_string())?;
+        fs::remove_file(file).map_err(|_| "Ferme Studio avant de désactiver le plugin.")?;
+    }
+    fs::write(marker, "1").map_err(|e| e.to_string())?;
+    Ok("Terminal seul".into())
+}
 pub fn install() -> Result<String> {
+    if terminal_only() {
+        return Ok("Terminal seul".into());
+    }
     let (ticket, proof) = profile_keys()?;
     let keys = credentials()?;
     let dir = dirs::data_local_dir()
@@ -482,7 +510,9 @@ fn confirmed(state: &Mutex<State>, name: &str, args: Value) -> Result<Value> {
                 let v = enqueue(state, "studio_output", json!({"mark":true}), Some(epoch))?;
                 Some((
                     epoch,
-                    v["cursor"].as_u64().ok_or("Actualise le plugin VibeForge")?,
+                    v["cursor"]
+                        .as_u64()
+                        .ok_or("Actualise le plugin VibeForge")?,
                 ))
             } else {
                 None
@@ -679,6 +709,7 @@ impl Bridge {
             .map(|r| {
                 let st = r.state.lock().unwrap();
                 let mut value = st.status();
+                value["terminal"] = crate::setup::terminal_status();
                 if let Some((job, _)) = &st.local_job {
                     value["analysis"] = job.clone()
                 }
@@ -703,7 +734,6 @@ impl Bridge {
     pub fn toggle(&self, on: bool) -> Result<()> {
         self.change(on, false).map(|_| ())
     }
-    #[cfg(windows)]
     pub fn pause_for_update(&self) -> Result<bool> {
         self.change(false, true)
     }
@@ -722,6 +752,10 @@ impl Bridge {
                     {
                         return Err("Termine la demande Studio avant de redémarrer.".into());
                     }
+                    if if_idle && crate::setup::terminal_status()["busy"] == true {
+                        return Err("Attends la fin de la commande Studio.".into());
+                    }
+                    crate::setup::pause_native(true);
                     r.stop.store(true, Ordering::Release);
                     st.clear();
                     st.stopped = true;
@@ -731,11 +765,13 @@ impl Bridge {
                 let _ = current.take().unwrap().worker.join();
                 return Ok(true);
             }
+            crate::setup::pause_native(true);
             return Ok(false);
         }
         if current.is_some() {
             return Ok(true);
         }
+        let direct = terminal_only();
         let keys = Arc::new(credentials()?);
         let probe = discovery(&keys[0]);
         let proof = discovery(&keys[1]);
@@ -759,7 +795,8 @@ impl Bridge {
                 } else {
                     &keys[2]
                 };
-                if req.method() != &Method::Post
+                if (direct && plugin)
+                    || req.method() != &Method::Post
                     || (!plugin && req.url() != "/tool")
                     || req.headers().iter().any(|h| h.field.equiv("Origin"))
                     || !req
@@ -812,6 +849,7 @@ impl Bridge {
                 });
             }
         });
+        crate::setup::pause_native(false);
         *current = Some(Running {
             stop,
             worker,

@@ -628,8 +628,15 @@ local function emit(p,a)
         emitter.RotSpeed=NumberRange.new(-90,90)
         emitter.Size=NumberSequence.new(0.5)
     else error("Preset inconnu") end
-    if a.speed then emitter.Speed=NumberRange.new(math.clamp(a.speed,0.2,15)) end
-    if a.lifetime then emitter.Lifetime=NumberRange.new(math.clamp(a.lifetime,0.2,5)) end
+    local function varied(value,spread,limit)
+        local middle=math.clamp(value,0.2,limit)
+        local delta=middle*math.clamp(tonumber(spread) or 0,0,0.9)
+        return NumberRange.new(middle-delta,middle+delta)
+    end
+    if a.speed then emitter.Speed=varied(a.speed,a.speedVariance,15) end
+    if a.lifetime then emitter.Lifetime=varied(a.lifetime,a.lifetimeVariance,5) end
+    local directions={up=Enum.NormalId.Top,down=Enum.NormalId.Bottom,left=Enum.NormalId.Left,right=Enum.NormalId.Right}
+    emitter.EmissionDirection=directions[a.direction] or Enum.NormalId.Top
     if a.endColor then
         emitter.Color=ColorSequence.new(color(a.color),color(a.endColor))
         emitter.Size=NumberSequence.new(a.size,a.endSize)
@@ -778,6 +785,7 @@ handlers.create_ui=function(a)
     local gui=Instance.new("ScreenGui")
     gui.Name=tostring(a.name or "Forge HUD"):sub(1,70)
     gui.ResetOnSpawn=false
+    gui.ZIndexBehavior=Enum.ZIndexBehavior.Global
     gui:SetAttribute("VibeForgeManaged",true)
     local function fraction(x) return math.clamp(tonumber(x) or 0,0,1) end
     for i,item in ipairs(a.elements) do
@@ -789,16 +797,23 @@ handlers.create_ui=function(a)
         box.Size=UDim2.fromScale(fraction(item.w),fraction(item.h))
         box.BorderSizePixel=0
         box.Rotation=math.clamp(tonumber(item.rotation) or 0,-180,180)
-        box.ZIndex=i
+        box.ZIndex=i*2
         local fill=Color3.fromHex(item.color or "#90EDC2")
         box.BackgroundColor3=fill
         if (item.outline or 0)>0 then
             create("UIStroke",{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Thickness=item.outline,Color=Color3.new(1,1,1),Transparency=0.55},box)
         end
-        if item.gradient then
-            create("UIGradient",{Color=ColorSequence.new(Color3.new(1,1,1),color(item.gradient)),Rotation=90},box)
+        if item.gradient and (kind=="frame" or kind=="button") then
+            local surface=box
+            if kind=="button" then
+                box.BackgroundTransparency=1
+                surface=create("Frame",{Name="Surface",BackgroundColor3=fill,Size=UDim2.fromScale(1,1),BorderSizePixel=0,ZIndex=i*2-1},box)
+                create("UICorner",{CornerRadius=UDim.new(0,math.clamp(tonumber(item.radius) or 8,0,100))},surface)
+            end
+            create("UIGradient",{Color=ColorSequence.new(Color3.new(1,1,1),color(item.gradient)),Rotation=math.clamp(tonumber(item.gradientAngle) or 90,-360,360)},surface)
         end
         if class~="Frame" then
+            box.TextStrokeTransparency=1-fraction(item.textStroke)
             box.Font=Enum.Font.GothamMedium
             box.Text=tostring(item.text or ""):sub(1,150)
             box.TextWrapped=true
@@ -812,12 +827,12 @@ handlers.create_ui=function(a)
                 box.BackgroundTransparency=1
                 box.TextColor3=fill
             else
-                box.TextColor3=fill.G>0.6 and Color3.fromRGB(17,29,25) or Color3.new(1,1,1)
+                box.TextColor3=item.textColor and Color3.fromHex(item.textColor) or fill.G>0.6 and Color3.fromRGB(17,29,25) or Color3.new(1,1,1)
             end
         end
         if kind=="bar" then
             box.BackgroundColor3=Color3.fromRGB(45,63,69)
-            create("Frame",{Name="Fill",Size=UDim2.fromScale(fraction(item.value),1),BackgroundColor3=fill,BorderSizePixel=0,ZIndex=i+1},box)
+            create("Frame",{Name="Fill",Size=UDim2.fromScale(fraction(item.value),1),BackgroundColor3=fill,BorderSizePixel=0,ZIndex=i*2+1},box)
         end
         if item.radius or kind=="button" then create("UICorner",{CornerRadius=UDim.new(0,math.clamp(tonumber(item.radius) or 8,0,100))},box) end
         box.Parent=gui

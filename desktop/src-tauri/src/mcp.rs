@@ -24,6 +24,9 @@ const WITHOUT_NATIVE: &str = "Only the official Studio tools are unavailable. Co
 fn capabilities(mut status: Value, detected: bool) -> Value {
     status["nativeDetected"] = json!(detected);
     status["workflow"] = json!(BUILD_GUIDE);
+    if detected && status["connected"] != true {
+        status["nativeNote"]=json!("The plugin is offline or disabled. Use studio_native discover, then list_roblox_studios with permission. Check the studio_id and use the supported native tools independently. No automatic transfers or execution.");
+    }
     if !detected {
         status["nativeNote"] = json!(WITHOUT_NATIVE);
     }

@@ -25,7 +25,7 @@ export const escapeText = (t) =>
   );
 export const basename = (p) =>
   p?.split(/[\\/]/).filter(Boolean).at(-1) || "Projet";
-export function poseAt(frames, time) {
+export function poseAt(frames, time, interpolateRotation) {
   const end = frames.findIndex((x) => x.time >= time);
   if (end < 0) return frames.at(-1).poses;
   if (end === 0) return frames[0].poses;
@@ -39,7 +39,9 @@ export function poseAt(frames, time) {
       position: (x.position || [0, 0, 0]).map(
         (v, i) => v + ((y.position?.[i] ?? 0) - v) * mix,
       ),
-      rotation: x.rotation.map((r, i) => r + (y.rotation[i] - r) * mix),
+      rotation: interpolateRotation
+        ? interpolateRotation(x.rotation, y.rotation, mix)
+        : x.rotation.map((r, i) => r + (y.rotation[i] - r) * mix),
     };
   });
 }

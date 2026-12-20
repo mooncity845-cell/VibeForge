@@ -812,7 +812,7 @@
         },
         "textured": {
           "type": "boolean",
-          "description": "Embed procedural seamless PNG surface maps in the GLB"
+          "description": "Embed seamless albedo and tangent-space normal PNGs by default. Set false for lightweight drafts."
         },
         "lobby": {
           "type": "boolean",
@@ -982,7 +982,7 @@
         },
         "textured": {
           "type": "boolean",
-          "description": "Embed procedural seamless PNG surface maps in the GLB"
+          "description": "Embed seamless albedo and tangent-space normal PNGs by default. Set false for lightweight drafts."
         },
         "warp": {
           "type": "number",
@@ -995,6 +995,15 @@
           "minimum": 0,
           "maximum": 32,
           "description": "Number of stepped levels before corridors. 0 to disable."
+        },
+        "biome": {
+          "type": "string",
+          "enum": [
+            "temperate",
+            "alpine",
+            "tropical",
+            "arid"
+          ]
         }
       },
       "required": [],
@@ -1130,6 +1139,16 @@
                 "minItems": 3,
                 "maxItems": 3,
                 "description": "Bottom RGB multiplier for a vertical gradient on frames and buttons"
+              },
+              "gradientAngle": {
+                "type": "number",
+                "minimum": -360,
+                "maximum": 360
+              },
+              "textStroke": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
               }
             },
             "required": [
@@ -1245,8 +1264,10 @@
           "enum": [
             "linear",
             "smooth",
-            "cubic"
-          ]
+            "cubic",
+            "slerp"
+          ],
+          "description": "Use slerp for shortest XYZ pose rotations, cubic for deliberate full turns."
         },
         "mirror": {
           "type": "boolean"
@@ -1497,6 +1518,25 @@
                   ],
                   "additionalProperties": false
                 }
+              },
+              "speedVariance": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 0.9
+              },
+              "lifetimeVariance": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 0.9
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "up",
+                  "down",
+                  "left",
+                  "right"
+                ]
               }
             },
             "required": [
@@ -1570,7 +1610,9 @@
                   "square",
                   "pluck",
                   "fm",
-                  "brass"
+                  "brass",
+                  "impact",
+                  "piano"
                 ]
               },
               "start": {
@@ -1660,6 +1702,11 @@
                 "minimum": 0.1,
                 "maximum": 6,
                 "description": "Pitch sweep exponent"
+              },
+              "endPan": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
               }
             },
             "required": [
@@ -1759,7 +1806,9 @@
                   "square",
                   "pluck",
                   "fm",
-                  "brass"
+                  "brass",
+                  "impact",
+                  "piano"
                 ]
               },
               "start": {
@@ -1849,6 +1898,11 @@
                 "minimum": 0.1,
                 "maximum": 6,
                 "description": "Pitch sweep exponent"
+              },
+              "endPan": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
               }
             },
             "required": [
