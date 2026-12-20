@@ -645,6 +645,37 @@ pub(crate) fn pack_wave(
         json!({"preset":preset,"duration":dur,"sampleRate":sr,"bpm":bpm,"original":true}),
     ))
 }
+// Shared by the agent preflight and the writer. Report all common unit errors together.
+pub fn preflight(kind:&str, a:&Value) -> Result<()> {
+    let mut errors=Vec::new();
+    let mut field=|v:&Value, path:String, lo:f64, hi:f64, unit:&str, example:&str| {
+        if !v.as_f64().is_some_and(|x| (lo..=hi).contains(&x)) {
+            errors.push(format!("{path} • {unit} [{lo}, {hi}] • exemple {example}"));
+        }
+    };
+    let rows=|key:&str| a[key].as_array().into_iter().flatten().enumerate();
+    match kind {
+        "3d"=>for (i,p) in rows("parts") {
+            for k in ["openingWidth","openingHeight"] {
+                if let Some(v)=p.get(k) {field(v,format!("parts[{i}].{k}"),0.01,0.99,"proportion","0.65")}
+            }
+        },
+        "world"=>for (i,c) in rows("corridors") {
+            for (j,p) in c["points"].as_array().into_iter().flatten().enumerate(){
+                for axis in 0..2 {field(&p[axis],format!("corridors[{i}].points[{j}][{axis}]"),0.,1.,"coordonnée normalisée","0.5")}
+            }
+        },
+        "vfx"=>{
+            if let Some(v)=a.get("speed"){field(v,"speed".into(),0.2,15.,"studs/s","4")}
+            for (i,p) in rows("emitters") {
+                if let Some(v)=p.get("speed"){field(v,format!("emitters[{i}].speed"),0.2,15.,"studs/s","4")}
+            }
+        },
+        "sfx"|"music"=>if let Some(v)=a.get("duration"){field(v,"duration".into(),0.1,24.,"secondes","1.5")},
+        _=>()
+    }
+    if errors.is_empty(){Ok(())}else{Err(errors.into_iter().take(16).collect::<Vec<_>>().join("\n"))}
+}
 pub fn generate(path: &str, kind: &str, a: Value) -> Result<Asset> {
     if !a.is_object() {
         return Err("Arguments JSON objet requis".into());
@@ -652,7 +683,7 @@ pub fn generate(path: &str, kind: &str, a: Value) -> Result<Asset> {
     if serde_json::to_vec(&a).map_err(err)?.len() > 512000 {
         return Err("Requête trop grande".into());
     }
-    let root = asset_dir(path)?;
+    preflight(kind,&a)?;
     let name = clean_name(
         &a,
         match kind {
@@ -688,11 +719,19 @@ pub fn generate(path: &str, kind: &str, a: Value) -> Result<Asset> {
     };
     let mut data = data;
     let extras = outputs::check(kind, &bytes, &a, &mut data)?;
+    let root = asset_dir(path)?;
     write_asset(&root, kind, name, ext, bytes, data, extras)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn units_before_writing(){
+        for (kind,args) in [("3d",json!({"parts":[{"openingWidth":5}]})),("world",json!({"corridors":[{"points":[[-1,0]]}]})),("sfx",json!({"duration":0.001})),("vfx",json!({"emitters":[{"speed":0}]}))] {
+            assert!(preflight(kind,&args).unwrap_err().contains("exemple"));
+        }
+        preflight("vfx",&json!({"speed":0.2})).unwrap();
+    }
     #[test]
     fn rig_tree_and_poles() {
         for rig in ["R6", "R15"] {

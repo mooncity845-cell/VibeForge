@@ -103,7 +103,7 @@ export async function reviewDialog({ show, request, notice, modal }) {
   show(
     "Tests Studio",
     `<form id="reviewForm"><p>Ces critères sont transmis à l’assistant du projet. Coche toi-même ce que tu as vérifié. Le serveur conserve la liste et les trois derniers rapports jusqu’à son arrêt.</p>
- <div id="checks"></div><div class="line"><button class="secondary" type="button" id="addCheck">+ Critère</button><button class="primary">Enregistrer</button></div></form>
+ <button id="addRoute" class="secondary" type="button">Ajouter le parcours du commissariat</button><div id="checks"></div><div class="line"><button class="secondary" type="button" id="addCheck">+ Critère</button><button class="primary">Enregistrer</button></div></form>
  <h3>Rapports de la session</h3>${reports.length ? "" : "<p>Aucun test lancé pour ce projet.</p>"}
  ${reports.map((r, i) => `<details class="runReport" ${i ? "" : "open"}><summary>${status[r.verdict] || "À vérifier"} · ${esc(r.studio_id || "Studio")}</summary><p>${esc(r.error || "Les captures et les anciens messages de console restent à vérifier.")}</p>${r.pluginOutput ? `<details open><summary>Erreurs et alertes de VibeForge</summary><pre class="vfDiff">${esc(outputText(r.pluginOutput))}</pre></details>` : ""}${(r.steps || []).map((s) => `<details><summary>${esc(s.tool)} · ${esc(s.status)}</summary><pre class="vfDiff">${esc([s.expect && "Attendu · " + s.expect, s.reject && "Interdit · " + s.reject, ...(s.diagnostics || []), s.excerpt].filter(Boolean).join("\n"))}</pre></details>`).join("")}${i ? "" : '<div id="evidence"></div>'}</details>`).join("")}`,
   );
@@ -131,6 +131,22 @@ export async function reviewDialog({ show, request, notice, modal }) {
     return input;
   };
   checks.forEach(add);
+  $("#addRoute").onclick = () => {
+    const existing = new Set(
+      [
+        ...$("#checks").querySelectorAll("input[type=text],input:not([type])"),
+      ].map((e) => e.value),
+    );
+    for (const text of [
+      "Jour • capture depuis le parking avec horloge Studio, vérifier POLICE DEPARTMENT.",
+      "En jeu • rejoindre l’accueil avec un avatar, contrôler les collisions et le passage de la porte.",
+      "Intérieur • capture du hall, traverser les vestiaires, les archives et la sortie de service.",
+      "Porte • ouvrir, refermer, écouter le verrou à proximité puis au-delà de sa portée.",
+      "Nuit • vérifier l’heure et capturer la façade avec la balise active.",
+      "Mobile • relever appareil, qualité, FPS et mémoire en jeu sur téléphone réel. Sinon indiquer non testé.",
+    ])
+      if (!existing.has(text)) add({ text });
+  };
   $("#addCheck").onclick = () => add()?.focus();
   $("#reviewForm").onsubmit = async (e) => {
     e.preventDefault();

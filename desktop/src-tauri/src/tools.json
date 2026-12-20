@@ -836,12 +836,14 @@
               "openingWidth": {
                 "type": "number",
                 "minimum": 0.01,
-                "maximum": 0.99
+                "maximum": 0.99,
+                "description": "Proportion du mur entre 0.01 et 0.99. Exemple 0.65 pour 65 %."
               },
               "openingHeight": {
                 "type": "number",
                 "minimum": 0.01,
-                "maximum": 0.99
+                "maximum": 0.99,
+                "description": "Proportion du mur entre 0.01 et 0.99. Exemple 0.65 pour 65 %."
               },
               "polygon": {
                 "type": "array",
@@ -1048,7 +1050,8 @@
                   "maxItems": 2
                 },
                 "minItems": 2,
-                "maxItems": 32
+                "maxItems": 32,
+                "description": "Coordonnées [x,z] normalisées dans [0,1]. Exemple [[0.1,0.2],[0.8,0.4]]."
               },
               "width": {
                 "type": "number",
@@ -1525,7 +1528,10 @@
           "maxItems": 3
         },
         "speed": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 15,
+          "description": "Vitesse en studs/s de 0.2 à 15. Exemple 4."
         },
         "lifetime": {
           "type": "number"
@@ -1590,7 +1596,8 @@
               "speed": {
                 "type": "number",
                 "minimum": 0.2,
-                "maximum": 15
+                "maximum": 15,
+                "description": "Vitesse en studs/s de 0.2 à 15. Exemple 4."
               },
               "size": {
                 "type": "number",
@@ -1765,7 +1772,8 @@
         "duration": {
           "type": "number",
           "minimum": 0.1,
-          "maximum": 24
+          "maximum": 24,
+          "description": "Durée en secondes de 0.1 à 24. Exemple 1.5."
         },
         "volume": {
           "type": "number",
@@ -1989,7 +1997,8 @@
         "duration": {
           "type": "number",
           "minimum": 0.1,
-          "maximum": 24
+          "maximum": 24,
+          "description": "Durée en secondes de 0.1 à 24. Exemple 1.5."
         },
         "bpm": {
           "type": "number"
@@ -2547,7 +2556,7 @@
   },
   {
     "name": "produce_scene",
-    "description": "Plan a local production. Set execute=true to generate all assets, or step=1..N for one stage with progress between calls. No upload or Studio insertion. city combines terrain, architecture, animation, rain and ambient sound. Read the plan before execution.",
+    "description": "Plan a local production. Set execute=true to generate all assets, or step=1..N for one stage with progress between calls. No upload or Studio insertion. city combines terrain, architecture, animation, rain and ambient sound. Read the plan before execution. For miami, show layout, access, signs, placement and all seven planned outputs to the user before execute=true. Use step for individual generation.",
     "inputSchema": {
       "type": "object",
       "required": [
@@ -2636,8 +2645,159 @@
             "forge_sfx",
             "forge_music"
           ]
+        },
+        "input": {
+          "type": "object",
+          "description": "Optional raw generator arguments for a no-write units check (opening proportions, terrain points, VFX speed, audio duration). Requires engine.",
+          "additionalProperties": true
         }
       }
+    }
+  },
+  {
+    "name": "link_assets",
+    "description": "Pin one Studio target and read scene_context. With explicit approval: poster uses a local forge_2d id on a wall, door combines an anchored leaf, hinge and uploaded audio, npc uses a published animation on a rig. Door and npc install a fixed server script.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "focus": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "door",
+            "poster",
+            "npc"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "assetId": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,15}$"
+        },
+        "face": {
+          "type": "string",
+          "enum": [
+            "Front",
+            "Back",
+            "Left",
+            "Right",
+            "Top",
+            "Bottom"
+          ]
+        },
+        "degrees": {
+          "type": "number",
+          "minimum": -150,
+          "maximum": 150
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 8
+        }
+      },
+      "required": [
+        "session",
+        "focus",
+        "kind"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "place_import",
+    "description": "Insert one approved Roblox model or audio in Workspace/VibeForge/folder. Use one stable local sourceId per file for retry. World pivot [x,y,z] in studs, scale multiplier for models only. Explicit approval.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "sourceId": {
+          "type": "string"
+        },
+        "assetId": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,15}$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "model",
+            "audio"
+          ]
+        },
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "scale": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "session",
+        "folder",
+        "sourceId",
+        "assetId",
+        "kind",
+        "position"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "studio_quality",
+    "description": "Read managed geometry audit, lighting, camera, door and spatial audio data. Optionally probe a clearance box centered at position [x,y,z] in studs. Use review_checklist then studio_playtest with screen_capture in each actual view. No inferred pass or mobile FPS.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": []
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
     }
   }
 ]

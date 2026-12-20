@@ -17,6 +17,7 @@ import "./orbit.css";
 import { sky } from "./constellation.js";
 import "./indigo.css";
 import "./home.css";
+import { batchView } from "./batch.js";
 import { sceneName, studioLabel, homeList, openedLabel } from "./home.js";
 import { Pause, Play } from "lucide";
 import "@xterm/xterm/css/xterm.css";
@@ -470,11 +471,11 @@ function confirmPending() {
       : studio
         ? `<details><summary>Voir les paramètres</summary><pre>${esc(JSON.stringify(d.args, null, 2))}</pre></details>`
         : `<p class="filePath">${esc(d.path)}</p>`;
-  approval.innerHTML = `<h2>${label}</h2><p>${studio ? "Scène" : "Compte"} · <b>${esc(d.target)}</b></p><strong dir="auto">${selectionEdit ? "Aperçu en studs" : esc(d.title)}</strong>${d.bytes ? `<p>${esc(d.kind)} · ${(d.bytes / 1024).toFixed(1)} Ko</p>` : ""}${details}<p>${logs ? "L’agent recevra les erreurs et avertissements de cette connexion. Ils peuvent contenir des informations privées." : native ? (d.title === "playtest" ? (d.outputScene ? `Le test lira aussi les nouvelles erreurs et alertes de VibeForge dans « ${esc(d.outputScene)} ». Vérifie que c’est la même scène. ` : "") + "Ce test peut simuler les commandes indiquées. Il lit aussi la console. L’agent recevra les résultats et les captures demandées. Vérifie la scène et les étapes." : "L’outil pourra modifier le jeu ou transmettre son résultat à l’agent. Les générations peuvent consommer ton quota.") : code ? "Les scripts client et serveur pourront s’exécuter pendant la prochaine partie." : selectionEdit ? "Seules ces pièces seront modifiées. Toute différence avec l’aperçu annule la demande." : studio ? "Cette action modifiera la scène ouverte dans Studio." : reading ? "L’agent recevra les informations renvoyées par Roblox." : "Le fichier sera envoyé sur le compte indiqué. Les limites et la modération Roblox s’appliquent."}</p><div class="line"><button autofocus class="secondary" id="deny">Refuser</button><button class="primary" id="accept">${native ? "Autoriser" : reading ? "Lire" : studio ? "Modifier" : "Envoyer"} une fois</button></div>`;
+  approval.innerHTML = `<h2>${label}</h2><p>${studio ? "Scène" : "Compte"} · <b>${esc(d.target)}</b></p><strong dir="auto">${selectionEdit ? "Aperçu en studs" : esc({ place_import: "Placer une création importée", link_assets: "Associer des éléments à la cible épinglée" }[d.title] || d.title)}</strong>${d.bytes ? `<p>${esc(d.kind)} · ${(d.bytes / 1024).toFixed(1)} Ko</p>` : ""}${details}<p>${logs ? "L’agent recevra les erreurs et avertissements de cette connexion. Ils peuvent contenir des informations privées." : native ? (d.title === "playtest" ? (d.outputScene ? `Le test lira aussi les nouvelles erreurs et alertes de VibeForge dans « ${esc(d.outputScene)} ». Vérifie que c’est la même scène. ` : "") + "Ce test peut simuler les commandes indiquées. Il lit aussi la console. L’agent recevra les résultats et les captures demandées. Vérifie la scène et les étapes." : "L’outil pourra modifier le jeu ou transmettre son résultat à l’agent. Les générations peuvent consommer ton quota.") : code ? "Les scripts client et serveur pourront s’exécuter pendant la prochaine partie." : selectionEdit ? "Seules ces pièces seront modifiées. Toute différence avec l’aperçu annule la demande." : studio ? (d.title === "link_assets" && d.args.kind !== "poster" ? "Cette liaison ajoute un script serveur à la cible épinglée. Vérifie les paramètres avant validation." : "Cette action modifiera la scène ouverte dans Studio.") : reading ? "L’agent recevra les informations renvoyées par Roblox." : "Le fichier sera envoyé sur le compte indiqué. Les limites et la modération Roblox s’appliquent."}</p><div class="line"><button autofocus class="secondary" id="deny">Refuser</button><button class="primary" id="accept">${native ? "Autoriser" : reading ? "Lire" : studio ? "Modifier" : "Envoyer"} une fois</button></div>`;
   if (d.remember === true && native) {
     $("#accept").parentElement.insertAdjacentHTML(
       "beforebegin",
-      `<p>Tu peux autoriser les tests, les captures, la console et les insertions pour cette fenêtre jusqu’à la déconnexion. Les générations restent à confirmer.</p><button class="secondary" id="trust">Autoriser cette fenêtre pour la session</button>`,
+      `<p>Seules les catégories cochées dans tes réglages seront automatiques pour cette fenêtre jusqu’à la déconnexion. Les générations restent à confirmer.</p><button class="secondary" id="trust">Autoriser cette fenêtre pour la session</button>`,
     );
   }
   const answer = async (allow, remember = false) => {
@@ -551,9 +552,9 @@ function home() {
       <button class="motion icon"></button>
     </section>
     <div class="line recentTitle tools"><h2>Projets récents</h2><span class="space"></span>
-      <button class="secondary" data-do="create">${icon("Plus",16)} Nouveau projet</button>
-      <button class="secondary" data-do="open">${icon("FolderOpen",16)} Ouvrir un dossier</button>
-      ${btn("refresh","RefreshCw","Actualiser")}<button class="icon" data-do="view" id="view"></button></div>
+      <button class="secondary" data-do="create">${icon("Plus", 16)} Nouveau projet</button>
+      <button class="secondary" data-do="open">${icon("FolderOpen", 16)} Ouvrir un dossier</button>
+      ${btn("refresh", "RefreshCw", "Actualiser")}<button class="icon" data-do="view" id="view"></button></div>
     <div id="cards"></div></div>`;
   const panel = $(".launchpad"),
     motion = $(".motion");
@@ -595,15 +596,27 @@ function cards() {
   const { featured, others } = homeList(recent, list);
   const last = list[featured];
   const grid = $("#cards");
-  const key = JSON.stringify([compact, list.map(p=>[p, prefs[p], pins.has(p), activeFor(p), projects.includes(p), opened[p]]), featured]);
+  const key = JSON.stringify([
+    compact,
+    list.map((p) => [
+      p,
+      prefs[p],
+      pins.has(p),
+      activeFor(p),
+      projects.includes(p),
+      opened[p],
+    ]),
+    featured,
+  ]);
   if (grid.rendered === key) return;
   grid.rendered = key;
-  $(".heroCopy").innerHTML = last ? `
+  $(".heroCopy").innerHTML = last
+    ? `
     <h2>Reprendre mon projet</h2>
     <h1 title="${esc(last)}">${esc(basename(last))}</h1>
-    <div class="line"><button class="primary" data-recent="${featured}">Reprendre le projet ${icon("ArrowRight",17)}</button>
-    <button class="icon heroOptions" data-edit="${featured}" title="Personnaliser le projet" aria-label="Options de ${esc(basename(last))}">${icon("Ellipsis",18)}</button></div>` :
-    `<h1>Mon premier projet</h1><div class="line"><button class="primary" data-do="create">${icon("Plus",17)} Créer mon premier projet</button><button class="secondary" data-do="open">${icon("FolderOpen",16)} Ouvrir un dossier</button></div>`;
+    <div class="line"><button class="primary" data-recent="${featured}">Reprendre le projet ${icon("ArrowRight", 17)}</button>
+    <button class="icon heroOptions" data-edit="${featured}" title="Personnaliser le projet" aria-label="Options de ${esc(basename(last))}">${icon("Ellipsis", 18)}</button></div>`
+    : `<h1>Mon premier projet</h1><div class="line"><button class="primary" data-do="create">${icon("Plus", 17)} Créer mon premier projet</button><button class="secondary" data-do="open">${icon("FolderOpen", 16)} Ouvrir un dossier</button></div>`;
   $(".recentTitle").hidden = !last;
   $(".launchpad").classList.toggle("first", !last);
   $(".vista img")?.remove();
@@ -616,10 +629,12 @@ function cards() {
       $(".vista").append(cover);
       $(".motion").hidden = true;
     };
-    invoke("project_image", {project:last}).catch(()=>null).then(src=>{
-      const fallback = art[prefs[last]]?.[2];
-      if(src || fallback) cover.src = src || fallback;
-    });
+    invoke("project_image", { project: last })
+      .catch(() => null)
+      .then((src) => {
+        const fallback = art[prefs[last]]?.[2];
+        if (src || fallback) cover.src = src || fallback;
+      });
   }
   $("#view").hidden = !others.length;
   $("#view").title = compact ? "Vue grille" : "Vue liste";
@@ -628,7 +643,7 @@ function cards() {
   $("#cards").classList.toggle("compact", compact);
   $("#cards").innerHTML =
     others
-      .map(({p, i}, order) => {
+      .map(({ p, i }, order) => {
         const count = activeFor(p);
         return `<div class="card" style="--order:${Math.min(order, 8)}"><button class="resume" data-recent="${i}" title="${esc(p)}">${badge(p)}<span class="copy"><b>${esc(basename(p))} ${pins.has(p) ? icon("Pin", 12) : ""}</b><small class="${count ? "online" : ""}">${count ? count + (count === 1 ? " session active" : " sessions actives") : openedLabel(opened[p]) || (projects.includes(p) ? "Onglet ouvert" : "Projet local")}</small></span><small class="location">${esc(p)}</small></button><button data-edit="${i}" class="icon" title="Personnaliser le projet" aria-label="Options de ${esc(basename(p))}">${icon("Ellipsis", 18)}</button></div>`;
       })
@@ -724,7 +739,9 @@ async function switchProject(path, fast = false) {
   recent = [p, ...recent.filter((x) => x !== p)].slice(0, 32);
   save("recent4", recent);
   opened[p] = Date.now();
-  opened = Object.fromEntries(recent.filter(x=>opened[x]).map(x=>[x,opened[x]]));
+  opened = Object.fromEntries(
+    recent.filter((x) => opened[x]).map((x) => [x, opened[x]]),
+  );
   save("opened19", opened);
   maxId = "";
   activeAsset = null;
@@ -1410,7 +1427,7 @@ async function configureStudio(first) {
         if (online && enablePlugin === !!installation.terminalOnly) {
           plugin = await invoke("companion", { enable: enablePlugin });
           installation.terminalOnly = !enablePlugin;
-          await bindWorkspace(project,true);
+          await bindWorkspace(project, true);
           changedPlugin = true;
         }
         if (!online && connected.running && !(await setServer(false)))
@@ -1817,12 +1834,29 @@ function updateStatus() {
     $("#liveName").textContent = info;
     sceneChoices();
     const writes = live && connected.writes === true;
-    const syncMode = writes && project ? connected.liveSync ?? vault.live(project,connected.session) : "off";
-    $("#readAccess").textContent = live ? "Lecture de " + sceneName(connected) + " active" : "Lecture inactive";
-    $("#writeAccess").textContent = "Modification de la scène " + (writes ? "autorisée" : "désactivée");
-    $("#writeHelp").textContent = live ? "Plugins → VibeForge → " + (writes ? "Revenir en lecture seule" : "Autoriser les modifications") : "Connecte une scène dans Studio";
-    $("#scriptAccess").textContent = "Synchronisation des scripts " + (syncMode === "synced" ? "active" : syncMode==="watching" ? "en attente" : "désactivée");
-    $("#liveSettings").textContent = project ? "Régler Live Sync" : "Ouvrir un projet";
+    const syncMode =
+      writes && project
+        ? (connected.liveSync ?? vault.live(project, connected.session))
+        : "off";
+    $("#readAccess").textContent = live
+      ? "Lecture de " + sceneName(connected) + " active"
+      : "Lecture inactive";
+    $("#writeAccess").textContent =
+      "Modification de la scène " + (writes ? "autorisée" : "désactivée");
+    $("#writeHelp").textContent = live
+      ? "Plugins → VibeForge → " +
+        (writes ? "Revenir en lecture seule" : "Autoriser les modifications")
+      : "Connecte une scène dans Studio";
+    $("#scriptAccess").textContent =
+      "Synchronisation des scripts " +
+      (syncMode === "synced"
+        ? "active"
+        : syncMode === "watching"
+          ? "en attente"
+          : "désactivée");
+    $("#liveSettings").textContent = project
+      ? "Régler Live Sync"
+      : "Ouvrir un projet";
     $("#detected").textContent =
       live || studioOpen || connected.windows?.length
         ? "Ouvert"
@@ -1832,6 +1866,13 @@ function updateStatus() {
     $("#pluginInfo").textContent = pluginState();
     $("#bridge").textContent = live ? "Connecté" : running ? "Actif" : "Arrêté";
     $("#actions").hidden = !live;
+    $("#captureViews").hidden = !live || !(connected.protocol >= 4);
+    if ($("#captureViews").dataset.session !== connected.session) {
+      $("#captureViews").dataset.session = connected.session || "";
+      $("#capturedViews").replaceChildren();
+      $("#nativeId").value = "";
+      $("#nativeList").textContent = "";
+    }
     all("[data-inspect]").forEach((b) => (b.disabled = reportPending || !live));
     if (!live || $("#report").dataset.session !== connected.session) {
       $("#report").hidden = true;
@@ -1898,9 +1939,85 @@ function game() {
     <div><b id="readAccess"></b><button id="server" class="secondary"></button></div>
     <div><b id="writeAccess"></b><span id="writeHelp"></span></div>
     <div><b id="scriptAccess"></b><button id="liveSettings" class="secondary" data-page="versions"></button></div>
-    </div><div id="actions" class="line"><button class="secondary" data-inspect="inspect_scene">${icon("Layers")} Lire la scène</button><button class="secondary" data-inspect="audit_scene">${icon("Check")} Vérifier les objets</button><button class="secondary" data-inspect="studio_output">Erreurs Studio</button></div><pre id="report" hidden></pre><p class="caution">Tous les agents ouverts partagent la scène connectée.</p></div>`;
+    </div><div id="actions" class="line"><button class="secondary" data-inspect="inspect_scene">${icon("Layers")} Lire la scène</button><button class="secondary" data-inspect="audit_scene">${icon("Check")} Vérifier les objets</button><button class="secondary" data-inspect="studio_output">Erreurs Studio</button><button class="secondary" data-inspect="studio_quality">Mesurer la scène</button><button class="secondary" id="routeQA" ${project ? "" : "hidden"}>Parcours de test</button></div><pre id="report" hidden></pre><details id="captureViews" hidden><summary>Captures de contrôle · jour, nuit et intérieur</summary>
+    <p>Dans Studio, cadre la vue et règle l’heure. Sélectionne la même scène dans le terminal natif. Chaque capture conserve l’heure mesurée par le plugin. Les images restent ici jusqu’au changement de page ou de scène.</p>
+    <button class="secondary" id="listNative">Lister les fenêtres Studio</button><pre id="nativeList"></pre>
+    <div class="line"><input id="nativeId" placeholder="studio_id de cette scène" aria-label="Identifiant Studio natif"><select id="angleQA" aria-label="Vue préparée"><option>Jour</option><option>Nuit</option><option>Intérieur</option></select><button id="takeView" class="secondary">Capturer la vue</button></div><div id="capturedViews"></div></details><p class="caution">Tous les agents ouverts partagent la scène connectée.</p></div>`;
   updateStatus();
   poll().catch(notice);
+  const capturePanel = $("#captureViews");
+  for (const button of [$("#listNative"), $("#takeView")])
+    button.onclick = async () => {
+      const session = connected.session;
+      const valid = () =>
+        capturePanel.isConnected &&
+        connected.connected &&
+        session === connected.session;
+      const request = (action, options = {}) =>
+        invoke("studio", { action, project, options });
+      button.disabled = true;
+      try {
+        if (button.id === "listNative") {
+          const reply = await request("quality_windows");
+          if (valid())
+            $("#nativeList").textContent =
+              (reply.content || [])
+                .map((c) => c.text)
+                .filter(Boolean)
+                .join("\n") || JSON.stringify(reply.structuredContent || {});
+          return;
+        }
+        const studio_id = $("#nativeId").value.trim(),
+          label = $("#angleQA").value;
+        if (!studio_id)
+          throw Error("Renseigne l’identifiant de la fenêtre Studio.");
+        const metrics = await request("studio_quality");
+        if (!valid() || metrics.session !== session) return;
+        const day = metrics.clockTime >= 6 && metrics.clockTime < 18;
+        if ((label === "Jour" && !day) || (label === "Nuit" && day))
+          throw Error("L’heure Studio ne correspond pas à la vue choisie.");
+        const result = await request("quality_capture", { studio_id });
+        if (!valid()) return;
+        const view = result.content?.find(
+          (c) =>
+            c.type === "image" &&
+            ["image/jpeg", "image/png", "image/webp"].includes(c.mimeType),
+        );
+        if (result.isError || !view?.data)
+          throw Error("Aucune image reçue du terminal Studio.");
+        const figure = document.createElement("figure"),
+          img = new Image(),
+          caption = document.createElement("figcaption");
+        caption.textContent =
+          label +
+          " · " +
+          studio_id +
+          " · " +
+          Number(metrics.clockTime).toFixed(2) +
+          " h · " +
+          metrics.parts +
+          " pièces gérées";
+        img.alt = caption.textContent;
+        img.src = "data:" + view.mimeType + ";base64," + view.data;
+        await img.decode();
+        if (!valid()) return;
+        figure.append(img, caption);
+        figure.dataset.label = label;
+        const old = Array.from($("#capturedViews").children).find(
+          (c) => c.dataset.label === label,
+        );
+        if (old) old.replaceWith(figure);
+        else $("#capturedViews").append(figure);
+      } catch (e) {
+        notice(e);
+      } finally {
+        button.disabled = false;
+      }
+    };
+  $("#routeQA").onclick = async () => {
+    await go("versions");
+    $("#reviewTests")?.click();
+  };
   $("#termRetry").onclick = () => wakeTerminal(true);
   $("#server").onclick = ({ currentTarget: b }) => toggleServer(b);
   all("[data-inspect]").forEach(
@@ -1941,9 +2058,29 @@ function game() {
 async function library() {
   const rev = generation;
   $("#other").innerHTML =
-    `<div class="workspace"><aside class="library"><div class="line"><h3>Bibliothèque</h3><span class="space"></span>${btn("reload", "RefreshCw", "Actualiser")}${btn("folder", "FolderOpen", "Afficher les fichiers")}</div><input id="filter" type="search" placeholder="Filtrer les créations"><div id="assetlist"></div></aside><div class="preview grid-bg"><div id="viewer"><div class="center">${icon("Library", 40)}<h2>Créations du projet</h2><p>Les fichiers créés par tes agents apparaîtront ici.</p><button data-page="agents" class="secondary">Retour aux agents</button></div></div><div id="details"></div></div></div>`;
+    `<div class="workspace"><aside class="library"><div class="line"><h3>Bibliothèque</h3><span class="space"></span>${btn("reload", "RefreshCw", "Actualiser")}${btn("folder", "FolderOpen", "Afficher les fichiers")}</div><button id="batchOpen" class="secondary" hidden>Import groupé</button><input id="filter" type="search" placeholder="Filtrer les créations"><div id="assetlist"></div></aside><div class="preview grid-bg"><div id="viewer"><div class="center">${icon("Library", 40)}<h2>Créations du projet</h2><p>Les fichiers créés par tes agents apparaîtront ici.</p><button data-page="agents" class="secondary">Retour aux agents</button></div></div><div id="details"></div></div></div>`;
   const items = await invoke("assets", { project });
   if (rev !== generation) return;
+  const imports = items.filter((a) =>
+    ["3d", "world", "music", "sfx"].includes(a.kind),
+  );
+  $("#batchOpen").hidden = !imports.length;
+  $("#batchOpen").onclick = () => {
+    dispose();
+    dispose = () => {};
+    generation++;
+    $("#details").replaceChildren();
+    all("[data-id]").forEach((b) => b.classList.remove("chosen"));
+    batchView({
+      items: imports,
+      project,
+      host: $("#viewer"),
+      invoke,
+      status: () => connected,
+      saved,
+      save,
+    });
+  };
   const draw = () => {
     const filtered = items.filter(
       (a) =>
@@ -2194,7 +2331,9 @@ async function boot() {
       await go("home");
       await poll();
       const mounted =
-        !!$("#cards") && !!$("#manage") && !!$(".heroCopy [data-do=create],.heroCopy [data-recent]");
+        !!$("#cards") &&
+        !!$("#manage") &&
+        !!$(".heroCopy [data-do=create],.heroCopy [data-recent]");
       await go("setup");
       const ready =
         mounted &&

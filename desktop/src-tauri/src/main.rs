@@ -133,6 +133,19 @@ async fn studio(
             bridge.local_output(&options["session"])
         } else if action == "review" {
             bridge.review(&project, options.get("checks").cloned())
+        } else if action=="quality_windows" {
+            bridge.send("studio_native",serde_json::json!({"tool":"list_roblox_studios","arguments":{}}))
+        } else if action=="quality_capture" {
+            let id=options["studio_id"].as_str().filter(|v|!v.trim().is_empty() && v.len()<=150).ok_or("ID de fenêtre Studio requis")?;
+            bridge.send("studio_native",serde_json::json!({"tool":"screen_capture","arguments":{"studio_id":id}}))
+        } else if action == "batch_upload" {
+            let item = engine::assets(&project)?.into_iter().find(|a| options["id"]==a.id && matches!(a.kind.as_str(),"3d"|"world"|"sfx"|"music")).ok_or("Création introuvable")?;
+            if !item.id.bytes().all(|c|c.is_ascii_hexdigit()) || item.file!=format!("{}.{}",item.id,if item.kind=="world" || item.kind=="3d" {"glb"}else{"wav"}) {return Err("Fichier incompatible".into())}
+            bridge.send("roblox_upload",serde_json::json!({"project":project,"file":format!(".vibeforge/assets/{}",item.file),"name":item.name.chars().take(50).collect::<String>()}))
+        } else if action == "batch_operation" {
+            bridge.send("roblox_read",serde_json::json!({"kind":"operation","id":options["id"]}))
+        } else if action == "place_import" || action == "studio_quality" {
+            bridge.send(&action,options)
         } else if action == "insert_asset" {
             let (name, payload) =
                 mcp::insert_data(&project, options["id"].as_str().ok_or("ID requis")?)?;

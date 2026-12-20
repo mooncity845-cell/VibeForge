@@ -381,6 +381,7 @@ impl State {
         data["studio"] = json!(label);
         let mut reply = self.dispatch(data)?;
         reply["session"] = json!(self.id);
+        reply["liveSync"] = if self.writes && !self.live.is_empty() {json!(self.live)} else {json!("off")};
         Ok(reply)
     }
     fn dispatch(&mut self, data: Value) -> Result<Value> {
@@ -465,6 +466,7 @@ fn read_only(action: &str) -> bool {
         action,
         "inspect_scene"
             | "audit_scene"
+            | "studio_quality"
             | "studio_status"
             | "studio_output"
             | "scene_context"
@@ -556,6 +558,11 @@ fn output_target(state: &Mutex<State>, session: &Value) -> Result<(u64, String)>
     Ok((st.epoch, st.studio.clone()))
 }
 fn confirmed(state: &Mutex<State>, name: &str, args: Value) -> Result<Value> {
+    if matches!(name,"place_import"|"link_assets"|"studio_quality"){
+        let st=state.lock().unwrap();
+        if !st.connected() || st.protocol<4 {return Err("Enregistre la scène et relance Studio pour activer le plugin actualisé.".into())}
+        if name!="studio_quality" && args["session"]!=st.id {return Err("La scène a changé. Relis studio_status.".into())}
+    }
     if name == "preview_selection" {
         return Err("Aperçu réservé à VibeForge".into());
     }
@@ -744,6 +751,9 @@ fn enqueue(state: &Mutex<State>, name: &str, args: Value, epoch: Option<u64>) ->
                 | "create_vfx"
                 | "create_ui"
                 | "create_sound"
+                | "place_import"
+                | "link_assets"
+                | "studio_quality"
                 | "create_script"
                 | "sync_script"
                 | "scene_context"
@@ -1110,6 +1120,9 @@ mod tests {
         st.grants=vec!["build".into(),"tests".into()];
         assert!(!st.permitted(&json!({"action":"studio","title":"create_script","target":"Île"})));
         assert!(st.permitted(&create));
+        for action in ["place_import", "link_assets"] {
+            assert!(!st.permitted(&json!({"action":"studio","title":action,"target":"Île"})));
+        }
         for action in ["upload", "read", "other"] {
             assert!(!st.permitted(&json!({"action":action,"title":"create_parts","target":"Île"})));
         }

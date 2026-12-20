@@ -43,6 +43,16 @@ fn no_native(reason: &str) -> Value {
 
 fn call(root: &str, method: &str, args: Value) -> Result<Value> {
     match method {
+        "link_assets" => {
+            let mut data = args;
+            if !data.is_object() {return Err("Liaison invalide".into())}
+            if data["kind"]=="poster" {
+                let (kind,payload)=insert_data(root,data["id"].as_str().ok_or("ID 2D requis")?)?;
+                if kind!="create_ui" {return Err("Affiche 2D requise".into())}
+                data["poster"]=payload;
+            }
+            return sync::remote_for(root,method,data)
+        }
         "agent_context" => return Ok(crate::context::snapshot(root,args["details"]==true)),
         "engine_registry" => return crate::context::lookup(&args),
         "studio_native" if args["tool"] == "discover" => {

@@ -20,6 +20,10 @@ pub fn lookup(args: &Value) -> Result<Value> {
     let mut entry = reg.get(name).ok_or("Moteur inconnu")?.clone();
     let tools: Vec<Value> = serde_json::from_str(TOOLS).map_err(|e|e.to_string())?;
     let spec = tools.iter().find(|t|t["name"]==name).ok_or("Outil absent")?;
+    if let Some(v)=args.get("input") {
+        engine::preflight(name.trim_start_matches("forge_"),v)?;
+        entry["preflight"]=json!("Common unit ranges checked only. Full structural and budget checks run during generation.");
+    }
     entry["parameters"] = spec["inputSchema"].clone();
     entry["errors"] = json!(["Invalid parameters or budget exceeded: correct input and recheck constraints.", "Project or disk unavailable: stop and preserve existing assets.", "isError=true: report the actual diagnostic. Never infer Studio insertion from local generation."]);
     Ok(entry)
@@ -120,6 +124,8 @@ pub fn snapshot(root: &str, details: bool) -> Value {
                 "studio_playtest"|"roblox_read"|"roblox_upload"=>false,
                 "inspect_scene"|"audit_scene"|"studio_output"=>state["pluginActive"]==true,
                 "scene_context"|"search_scene"|"inspect_objects"=>state["protocol"].as_u64().unwrap_or(0)>=3,
+                "studio_quality"=>state["protocol"].as_u64().unwrap_or(0)>=4,
+                "place_import"|"link_assets"=>state["writes"]==true && state["protocol"].as_u64().unwrap_or(0)>=4,
                 "edit_selection"=>state["writes"]==true && state["protocol"].as_u64().unwrap_or(0)>=3,
                 _=>state["writes"]==true,
             };

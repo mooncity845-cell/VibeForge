@@ -7,7 +7,7 @@ pub fn run(root: &str, a: Value) -> Result<Value> {
         return Err("Profil inconnu".into());
     }
     let stages = match scene {
-        "miami" => "police",
+        "miami" => "police lobbySign stationGround greeter beacon latch stationTheme",
         "h145" => "h145",
         "coast" => "coast",
         "city" => "coast police walk rain shower",
@@ -39,12 +39,12 @@ pub fn run(root: &str, a: Value) -> Result<Value> {
         .transpose()?;
     for (idx, id) in stages.split_whitespace().enumerate() {
         let kind = match id {
-            "landing" | "coast" => "world",
-            "hud" => "2d",
-            "walk" | "landingPose" => "animation",
-            "rain" | "dust" => "vfx",
-            "score" => "music",
-            "rotor" | "shower" => "sfx",
+            "stationGround" | "landing" | "coast" => "world",
+            "lobbySign" | "hud" => "2d",
+            "greeter" | "walk" | "landingPose" => "animation",
+            "beacon" | "rain" | "dust" => "vfx",
+            "stationTheme" | "score" => "music",
+            "latch" | "rotor" | "shower" => "sfx",
             _ => "3d",
         };
         let mut input = recipes[id].take();
@@ -78,7 +78,7 @@ pub fn run(root: &str, a: Value) -> Result<Value> {
                 layer["rate"] = json!((layer["rate"].as_f64().unwrap() * 0.5).max(1.));
             }
         }
-        plan.push(json!({"step":idx+1,"engine":kind,"recipe":id}));
+        plan.push(json!({"output":input["name"],"step":idx+1,"engine":kind,"recipe":id}));
         if a["execute"] == true && step.is_none_or(|v| v == idx + 1) {
             let start = std::time::Instant::now();
             let asset = generate(root, kind, input)
@@ -86,8 +86,13 @@ pub fn run(root: &str, a: Value) -> Result<Value> {
             files.push(json!({"id":asset.id,"recipe":id,"kind":kind,"file":asset.file,"bytes":asset.bytes,"ms":start.elapsed().as_millis(),"exports":asset.payload["exports"],"checks":asset.payload["qc"]}));
         }
     }
+    let layout = if scene=="miami" {
+        json!({"front":"−Z • parking → auvent → accueil central","rooms":["hall et attente","bureaux latéraux","escalier et mezzanine","aile de service +Z • archives à gauche et vestiaires à droite"],
+        "access":["entrée publique −Z","passage arrière x=3.05 z=7.37 largeur 2.4","sortie de service x=2.1 z=15 largeur 2.48"],
+        "signs":["POLICE DEPARTMENT","RECEPTION   →"],"placement":"Unités GLB locales. Aligner le sol avant insertion. Les autres fichiers restent à associer dans Studio."})
+    } else {Value::Null};
     Ok(
-        json!({"scene":scene,"profile":profile,"plan":plan,"files":files,"directory":".vibeforge/assets","studioApplied":false,"note":"Local assets only. Use insert_asset for UI, animation and VFX. Import GLB and WAV separately. Verify in Studio."}),
+        json!({"layout":layout,"scene":scene,"profile":profile,"plan":plan,"files":files,"directory":".vibeforge/assets","studioApplied":false,"note":"Local assets only. Use insert_asset for UI, animation and VFX. Use Library batch placement for GLB and WAV. Link assets explicitly with link_assets. Verify in Studio."}),
     )
 }
 #[test]
@@ -102,6 +107,7 @@ fn plans() {
         "cinematic",
     ] {
         let v = run("", json!({"scene":scene})).unwrap();
+        if scene=="miami" { assert_eq!(v["layout"]["signs"][0],"POLICE DEPARTMENT"); assert_eq!(v["plan"].as_array().unwrap().len(),7); }
         assert!(v["files"].as_array().unwrap().is_empty());
         assert!(!v["plan"].as_array().unwrap().is_empty());
     }
@@ -112,7 +118,7 @@ fn generate_production_batches() {
     let path = std::env::temp_dir().join(format!("vf-production-{}", Uuid::new_v4()));
     fs::create_dir(&path).unwrap();
     let root = path.to_str().unwrap();
-    assert!(run(root, json!({"scene":"miami","execute":true,"step":2})).is_err());
+    assert!(run(root, json!({"scene":"miami","execute":true,"step":8})).is_err());
     assert_eq!(fs::read_dir(root).unwrap().count(), 0);
     for scene in ["miami","hospital","h145","coast","rescue","hud","cinematic"] {
         let v = run(root, json!({"scene":scene,"profile":if scene == "coast" {"balanced"} else {"ultra"},"execute":true})).unwrap();

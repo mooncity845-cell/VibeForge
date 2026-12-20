@@ -141,6 +141,7 @@ test("Auto-link waits for the app, retries safely, resets writes and respects pa
     local button,plugin={Click=signal()},{Unloading=signal()}
     local RunService={IsEdit=function()return true end}
     local game={Name="Map",PlaceId=777}
+    local panel={}
     local function updateStatus(text)status=text end
     local function captureOutput()logs=true end
     local function clearOutput()logs=false end
@@ -159,7 +160,7 @@ test("Auto-link waits for the app, retries safely, resets writes and respects pa
             if opts.Url:find("/ready") then
                 return {Success=true,Body=mode=="wrong" and "no" or "__VF_PROBE_REPLY__"}
             end
-            local r=if mode=="waiting" then {waiting=true,multiple=true} else {session=mode}
+            local r=if mode=="waiting" then {waiting=true,multiple=true} else {session=mode,liveSync="off"}
             return {Success=true,Body={proof="__VF_SERVER__",result=r}}
         end,
     }
@@ -178,7 +179,7 @@ test("Auto-link waits for the app, retries safely, resets writes and respects pa
     mode="waiting"; step()
     assert(not logs and studioId=="")
     mode="first";step()
-    assert(studioId=="first" and logs and not allowWrites)
+    assert(studioId=="first" and logs and not allowWrites and panel.liveSync=="off")
     writeButton.MouseButton1Click.callback()
     assert(allowWrites)
     mode="second";step()
@@ -262,3 +263,22 @@ test("pinned targets keep their identities, gate edits and recheck the full batc
     resetContext()
     assert(not pcall(resolve,x))
   `));
+
+test("Imported source identities survive repeats and reject conflicting placement", () =>
+  simulate(`
+    ${plugin.slice(plugin.indexOf("local function numericId"),plugin.indexOf("handlers.place_import="))}
+    assert(not pcall(numericId,"01abc"))
+    local a={folder="Miami",sourceId="file",kind="model",assetId="42"}
+    local info={VibeForgeImport="file",VFKind="model",VFAsset="42",VFPosition="point",VFScale=1}
+    local obj={GetAttribute=function(_,k)return info[k] end,Parent={Name="Miami"},GetFullName=function()return "Workspace.VibeForge.Miami.Model" end}
+    local root={GetDescendants=function()return {obj} end}
+    assert(existingImport(root,a,"point",1).status=="existing")
+    assert(not pcall(existingImport,root,a,"other",1))
+    a.sourceId="second"
+    assert(not existingImport(root,a,"point",1))
+  `));
+test("All fixed server scripts in the plugin compile",async()=>{
+  const snippets=[...plugin.matchAll(/behavior\.Source=\[=\[([\s\S]*?)\]=\]/g)];
+  assert.ok(snippets.length>=2);
+  for(const [,source] of snippets) await compile(source,"VibeForge server binding");
+});

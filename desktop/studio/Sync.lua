@@ -98,6 +98,7 @@ do
         panel.pin.BackgroundColor3=enabled and (locked and rgb(36,67,58) or accent) or line
         panel.pin.TextColor3=enabled and (locked and mint or bg) or muted
     end
+    panel.liveSync="off"
     function panel.render(message)
         local live=studioId~=""
         local tone=live and mint or active and accent or muted
@@ -113,7 +114,8 @@ do
         panel.write.Text=allowWrites and "Revenir en lecture seule" or "Autoriser les modifications"
         panel.pause.Text=active and "Mettre en pause" or "Reprendre"
         if not linking then
-            hint.Text=live and (allowWrites and "Chaque modification demande ton accord dans VibeForge." or "Lecture seule. L’IA peut examiner ta scène.") or message
+            local sync=allowWrites and (panel.liveSync=="synced" and "actif" or panel.liveSync=="watching" and "en attente") or "désactivé"
+            hint.Text=live and ((allowWrites and "Modifications autorisées" or "Lecture seule").." • Live Sync "..sync.."\nRéglages dans VibeForge → Versions.") or message
         end
         if widget.Enabled then panel.targets() end
     end
@@ -785,11 +787,17 @@ handlers.create_script=function(a)
     obj.Parent=getRoot()
     return {name=obj.Name,kind=a.kind,note="Relire et placer le script au bon emplacement avant de l’activer."}
 end
-handlers.create_ui=function(a)
+local function renderUI(a,wall,face)
     assert(type(a.elements)=="table" and #a.elements>0 and #a.elements<=150, "Éléments d’interface invalides")
-    local gui=Instance.new("ScreenGui")
+    local gui=Instance.new(wall and "SurfaceGui" or "ScreenGui")
     gui.Name=tostring(a.name or "Forge HUD"):sub(1,70)
-    gui.ResetOnSpawn=false
+    if wall then
+        gui.Adornee=wall
+        gui.Face=face
+        gui.Name="VFPoster"
+        gui.SizingMode=Enum.SurfaceGuiSizingMode.FixedSize
+        gui.CanvasSize=Vector2.new(a.width or 1280,a.height or 720)
+    else gui.ResetOnSpawn=false end
     gui.ZIndexBehavior=Enum.ZIndexBehavior.Global
     gui:SetAttribute("VibeForgeManaged",true)
     local function fraction(x) return math.clamp(tonumber(x) or 0,0,1) end
@@ -852,7 +860,7 @@ handlers.create_ui=function(a)
             links=true
         end
     end
-    if links then
+    if links and not wall then
         local behavior=Instance.new("LocalScript")
         behavior.Name="ToggleLayers"
         behavior.Source=[=[
@@ -879,7 +887,7 @@ end
 ]=]
         behavior.Parent=gui
     end
-    gui.Parent=game:GetService("StarterGui")
+    gui.Parent=wall or game:GetService("StarterGui")
     return {path=gui:GetFullName(),elements=#a.elements}
 end
 local function geometry(a,road)
@@ -928,10 +936,157 @@ local function geometry(a,road)
 end
 handlers.create_road=function(a) return geometry(a,true) end
 handlers.create_building=function(a) return geometry(a,false) end
+handlers.create_ui=function(a) return renderUI(a) end
+local function numericId(id)
+    assert(type(id)=="string" and #id<=16 and id:match("^[1-9]%d*$") and tonumber(id)<=9007199254740991, "ID Roblox invalide")
+    return "rbxassetid://"..id
+end
+local function existingImport(root,a,point,scale)
+    for _,obj in ipairs(root:GetDescendants()) do
+        if obj:GetAttribute("VibeForgeImport")==a.sourceId then
+            assert(obj.Parent.Name==a.folder and obj:GetAttribute("VFAsset")==a.assetId
+                and obj:GetAttribute("VFKind")==a.kind and obj:GetAttribute("VFScale")==scale
+                and obj:GetAttribute("VFPosition")==point,"Source déjà placée avec des paramètres différents. Vérifie "..obj:GetFullName())
+            return {status="existing",path=obj:GetFullName(),assetId=a.assetId}
+        end
+    end
+end
+handlers.place_import=function(a)
+    assert(studioId==a.session and type(a.sourceId)=="string" and #a.sourceId<=64 and a.sourceId:match("^[%w_-]+$"),"Source invalide")
+    assert(type(a.folder)=="string" and #a.folder<=64 and a.folder:match("%S") and not a.folder:find("[/%c\\]"),"Nom de dossier invalide")
+    assert(type(a.position)=="table" and #a.position==3,"Position requise")
+    local uri=numericId(a.assetId)
+    local point,scale=vec(a.position),a.scale or 1
+    assert(type(scale)=="number" and scale>=0.01 and scale<=100,"Échelle entre 0,01 et 100")
+    local root=getRoot()
+    local prior=existingImport(root,a,point,scale)
+    if prior then return prior end
+    local obj
+    if a.kind=="model" then
+        local start=os.clock()
+        obj=game:GetService("AssetService"):LoadAssetAsync(tonumber(a.assetId))
+        assert(os.clock()-start<12,"Chargement trop long, vérifie le modèle puis reprends le placement")
+        assert(obj and obj:IsA("Model") and obj:FindFirstChildWhichIsA("BasePart",true),"Modèle Roblox vide")
+        for _,child in ipairs(obj:GetDescendants()) do
+            if child:IsA("LuaSourceContainer") then obj:Destroy() error("Import refusé : modèle avec code") end
+            if child:IsA("BasePart") then child.Anchored=true end
+            child:SetAttribute("VibeForgeImport",nil)
+        end
+        obj:ScaleTo(obj:GetScale()*scale)
+        obj:PivotTo(CFrame.new(point)*obj:GetPivot().Rotation)
+    else
+        assert(a.kind=="audio" and scale==1,"Son attendu sans échelle")
+        obj=anchor({name="Audio",position=a.position})
+        create("Sound",{SoundId=uri,RollOffMinDistance=4,RollOffMaxDistance=60},obj)
+    end
+    assert(allowWrites and RunService:IsEdit() and studioId==a.session and root.Parent==workspace,"Session modifiée pendant l’import")
+    local folder=root:FindFirstChild(a.folder)
+    if not folder then folder=create("Folder",{Name=a.folder},root) end
+    assert(folder:IsA("Folder"),"Le nom cible est déjà utilisé par un objet")
+    obj.Name=a.kind.."_"..a.assetId
+    obj:SetAttribute("VibeForgeImport",a.sourceId)
+    obj:SetAttribute("VFAsset",a.assetId)
+    obj:SetAttribute("VFKind",a.kind)
+    obj:SetAttribute("VFScale",scale)
+    obj:SetAttribute("VFPosition",point)
+    obj.Parent=folder
+    return {status="inserted",path=obj:GetFullName(),assetId=a.assetId,position=xyz(point),scale=scale}
+end
+-- Fixed behaviours only. No project text is interpolated into Luau.
+handlers.link_assets=function(a)
+    assert(a.session==studioId and a.focus==focusVersion and #pinned==1 and allowed(pinned[1]),"Épingle une cible et relis scene_context")
+    local target=pinned[1]
+    if a.kind=="poster" then
+        assert(target:IsA("BasePart") and not target:FindFirstChild("VFPoster"),"Choisis un mur sans affiche")
+        local face=Enum.NormalId[a.face or "Front"]
+        return renderUI(a.poster,target,face)
+    end
+    local uri=numericId(a.assetId)
+    assert(not target:FindFirstChild("VFInteraction"),"Liaison déjà installée")
+    local behavior=Instance.new("Script")
+    behavior.Name="VFInteraction"
+    if a.kind=="door" then
+        assert(target:IsA("BasePart") and target.Anchored,"Épingle le battant ancré")
+        local degrees,seconds=a.degrees or 90,a.seconds or 0.65
+        assert(math.abs(degrees)>=1 and math.abs(degrees)<=150 and seconds>=0.1 and seconds<=8,"Rotation ou durée invalide")
+        behavior:SetAttribute("Angle",degrees)
+        behavior:SetAttribute("Duration",seconds)
+        behavior.Source=[=[
+local door=script.Parent
+local hinge=CFrame.new(-door.Size.X/2,0,0)
+local rest=door.CFrame
+local open,busy=false,false
+local prompt=script.Prompt
+local alpha=Instance.new("NumberValue")
+alpha.Changed:Connect(function(value)
+    door.CFrame=rest*hinge*CFrame.Angles(0,math.rad(script:GetAttribute("Angle"))*value,0)*hinge:Inverse()
+end)
+prompt.Parent=door
+local sound=script.Latch
+sound.Parent=door
+prompt.Triggered:Connect(function(player)
+    local root=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+    if busy or not root or (root.Position-door.Position).Magnitude>12 then return end
+    busy=true
+    sound:Play()
+    local tween=game:GetService("TweenService"):Create(alpha,TweenInfo.new(script:GetAttribute("Duration"),Enum.EasingStyle.Sine,Enum.EasingDirection.InOut),{Value=open and 0 or 1})
+    tween:Play()
+    tween.Completed:Wait()
+    open=not open
+    prompt.ActionText=open and "Fermer" or "Ouvrir"
+    busy=false
+end)
+]=]
+        create("Sound",{Name="Latch",SoundId=uri,RollOffMinDistance=3,RollOffMaxDistance=35},behavior)
+        create("ProximityPrompt",{Name="Prompt",ActionText="Ouvrir",MaxActivationDistance=9},behavior)
+    else
+        assert(a.kind=="npc" and target:IsA("Model") and target:FindFirstChildOfClass("Humanoid"),"Épingle un personnage avec Humanoid")
+        create("Animation",{Name="Greeting",AnimationId=uri},behavior)
+        behavior.Source=[=[
+local humanoid=script.Parent:FindFirstChildOfClass("Humanoid")
+local animator=humanoid:FindFirstChildOfClass("Animator") or Instance.new("Animator",humanoid)
+local track=animator:LoadAnimation(script.Greeting)
+track:Play()
+]=]
+    end
+    behavior:SetAttribute("VFKind",a.kind)
+    behavior.Parent=target
+    return {path=behavior:GetFullName(),kind=a.kind,playbackVerified=false}
+end
+handlers.studio_quality=function(a)
+    local root=workspace:FindFirstChild("VibeForge")
+    local report={geometry=audit(root),clockTime=game:GetService("Lighting").ClockTime,
+        camera=context().camera,session=studioId,doors=0,sounds={},parts=0,meshParts=0,
+        note="Mesures de scène. Passage réel, écoute et performances mobiles à contrôler en jeu."}
+    if root then
+        for i,obj in ipairs(root:GetDescendants()) do
+            if i>10000 then report.partial=true break end
+            if obj:IsA("BasePart") then report.parts+=1 end
+            if obj:IsA("MeshPart") then report.meshParts+=1 end
+            if obj:IsA("Script") and obj:GetAttribute("VFKind")=="door" then report.doors+=1 end
+            if obj:IsA("Sound") and #report.sounds<32 then
+                table.insert(report.sounds,{path=shortPath(obj),loaded=obj.IsLoaded,min=obj.RollOffMinDistance,max=obj.RollOffMaxDistance,spatial=obj.Parent:IsA("BasePart") or obj.Parent:IsA("Attachment")})
+            end
+        end
+    end
+    if a.position then
+        local center=vec(a.position)
+        local params=OverlapParams.new()
+        params.RespectCanCollide=true
+        params.MaxParts=30
+        local obstacles={}
+        for _,obj in ipairs(workspace:GetPartBoundsInBox(CFrame.new(center),Vector3.new(2,5,2),params)) do
+            table.insert(obstacles,shortPath(obj))
+        end
+        report.clearance={center=xyz(center),size={2,5,2},candidates=obstacles,limit=30}
+    end
+    return report
+end
+
 local function perform(job)
     local handler=handlers[job.action]
     if not handler then error("Action inconnue") end
-    if job.action=="inspect_scene" or job.action=="audit_scene" or job.action=="studio_output"
+    if job.action=="studio_quality" or job.action=="inspect_scene" or job.action=="audit_scene" or job.action=="studio_output"
         or job.action=="scene_context" or job.action=="search_scene" or job.action=="inspect_objects"
         or job.action=="preview_selection" then return handler(job.args) end
     if not allowWrites then error("Modifications désactivées") end
@@ -944,6 +1099,7 @@ local function perform(job)
     return result
 end
 local actions={
+    link_assets="Liaison",place_import="Placement",studio_quality="Qualité en scène",
     scene_context="Contexte de la scène",search_scene="Recherche d’objets",inspect_objects="Inspection 3D",
     preview_selection="Aperçu de la sélection",edit_selection="Correction de la sélection",
     inspect_scene="Lecture de la scène",audit_scene="Contrôle géométrique",studio_output="Lecture des erreurs",
@@ -1013,7 +1169,7 @@ local function pollOnce(ticket,discovered)
         if not res.Success or res.Body~="__VF_PROBE_REPLY__" then error("Serveur non reconnu") end
         if not active or generation~=ticket then return end
     end
-    local reply=request("/poll",{window=windowId,protocol=3,pins=#pinned,id=studioId,studio=game.Name.." · "..tostring(game.PlaceId),writes=allowWrites})
+    local reply=request("/poll",{window=windowId,protocol=4,pins=#pinned,id=studioId,studio=game.Name.." · "..tostring(game.PlaceId),writes=allowWrites})
     if not active or generation~=ticket then return end
     if reply.waiting then
         if studioId~="" then resetLink() end
@@ -1026,9 +1182,21 @@ local function pollOnce(ticket,discovered)
         studioId=reply.session
         captureOutput()
     end
+    panel.liveSync=reply.liveSync or "off"
     updateStatus((allowWrites and "Connecté • modifications autorisées" or "Connecté • lecture seule").." • "..windowId:sub(1,6))
     local job=reply.job
     if job and job.id then
+        -- AssetService can yield beyond one heartbeat. Keep polling while Studio loads the model.
+        if job.action=="place_import" then
+            local session=studioId
+            task.spawn(function()
+                local success,result=pcall(execute,job)
+                if active and generation==ticket and session==studioId then
+                    pcall(request,"/result",{id=job.id,studioId=session,ok=success,result=success and result or nil,error=not success and tostring(result) or nil})
+                end
+            end)
+            return
+        end
         local success,result=pcall(execute,job)
         if not active or generation~=ticket then return end
         request("/result",{id=job.id,studioId=studioId,ok=success,result=success and result or nil,error=not success and tostring(result) or nil})
