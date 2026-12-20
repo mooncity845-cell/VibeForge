@@ -62,7 +62,7 @@ export function batchView({
     `<label>${title}<input type="number" step="any" value="${value}" min="${min}" max="${max}" required></label>`;
   host.innerHTML = `<form class="batch"><h2>Importer dans Studio</h2>
   <p>Un accord par envoi et par placement. Si tu as déjà un identifiant Roblox, indique-le pour éviter un nouvel envoi.</p>
-  <label>Workspace / VibeForge / <input id="destination" value="Imports" required maxlength="45" pattern="[A-Za-z0-9_ -]+"></label>
+  <label>Workspace / VibeForge / <input id="destination" value="Imports" required maxlength="45" pattern="[A-Za-z0-9_ \\-]+"></label>
   <div class="topview"><svg role="img" aria-label="Vue de dessus X et Z" viewBox="0 0 480 120"></svg><small></small></div>
   <p>Positions du pivot en studs (−10 000 à 10 000). Échelle des modèles de 0,01 à 100. Les rectangles indiquent les dimensions locales estimées, les cercles les sources audio.</p>
   <fieldset>${items
@@ -126,14 +126,21 @@ export function batchView({
           Math.abs(r.z) + r.d,
         ]),
       );
+    const spots=new Map();
+    for (const {x,z,i} of visible) {
+      const px=Math.round(240+x*k), py=Math.round(60+z*k);
+      const key=Math.round(px/25)+","+Math.round(py/15);
+      if(!spots.has(key))spots.set(key,{px,py,n:[]});
+      spots.get(key).n.push(i+1);
+    }
     form.querySelector("svg").innerHTML =
       '<path d="M0 60H480M240 0V120" stroke="#525471"/><text x="458" y="52" fill="white">X</text><text x="245" y="116" fill="white">Z</text>' +
       visible
         .map(
           ({ x, z, i, w, d }) =>
-            `<g transform="translate(${240 + x * k},${60 + z * k})" fill="#8064ff66" stroke="#b09bff">${w && d ? `<rect x="${-w * k}" y="${-d * k}" width="${2 * w * k}" height="${2 * d * k}"/>` : '<circle r="5"/>'}<text x="6" y="-3" stroke="none" fill="white">${i + 1}</text></g>`,
+            `<g transform="translate(${240 + x * k},${60 + z * k})" fill="#8064ff66" stroke="#b09bff">${w && d ? `<rect x="${-w * k}" y="${-d * k}" width="${2 * w * k}" height="${2 * d * k}"/>` : '<circle r="5"/>'}</g>`,
         )
-        .join("");
+        .join("") + Array.from(spots.values(),({px,py,n})=>`<text x="${px+5}" y="${Math.max(11,py-5)}" stroke="#181825" stroke-width="2" paint-order="stroke" fill="white">${n.length>3?n.length+"×":n.join(",")}</text>`).join("");
     form.querySelector(".topview small").textContent =
       visible.length +
       " sélection(s) · largeur de la vue " +
@@ -172,6 +179,7 @@ export function batchView({
         );
       return invoke("studio", { action, project, options });
     };
+    if (new TextEncoder().encode(destination.value).length>64) return output.textContent="Nom de dossier trop long.";
     if (!destination.value.trim())
       return (output.textContent = "Nom de dossier requis.");
     if (!status().connected || !status().writes || !(status().protocol >= 4))

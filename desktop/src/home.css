@@ -365,3 +365,9 @@ header:has(~ * .hub) > [data-do="create"] {
 #capturedViews img {
   width: 100%;
 }
+
+.batch article > label {display:flex;align-items:center;gap:8px;line-height:1.35;height:auto}
+.batch input[type=checkbox]{width:17px;height:17px;accent-color:#835afa;margin:0}
+.batch article .line {height:auto;min-height:60px;margin-block:12px}
+.batch article .line label{height:auto;min-height:56px}
+.batch article .line input{margin:0}
