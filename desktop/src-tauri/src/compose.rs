@@ -8,7 +8,17 @@ pub(super) fn layout(a: &Value, w: f32, h: f32) -> Result<Value> {
         if !["frame", "label", "bar", "button"].contains(&kind) {
             return Err("Élément 2D inconnu".into());
         }
-        let color = s(e, "color", "#FFFFFF");
+        let color = match s(e, "token", "") {
+            "" => s(e, "color", "#FFFFFF"),
+            role @ ("panel" | "accent" | "ink" | "muted" | "danger") => a["palette"][role]
+                .as_str()
+                .ok_or("Couleur absente de la palette")?,
+            _ => return Err("Rôle graphique inconnu".into()),
+        };
+        let font_face = s(e, "font", "medium");
+        if !matches!(font_face, "bold" | "medium" | "mono") {
+            return Err("Police inconnue".into());
+        }
         if color.len() != 7
             || !color.starts_with('#')
             || !color[1..].bytes().all(|c| c.is_ascii_hexdigit())
@@ -82,7 +92,7 @@ pub(super) fn layout(a: &Value, w: f32, h: f32) -> Result<Value> {
         if kind == "button" && dark.max(light) < 4.5 {
             adjustments.push(json!({"name":name,"verifyContrast":true}));
         }
-        out.push(json!({"toggle":toggle,"hidden":e["hidden"]==true,"name":name,"type":kind,"align":align,"rotation":n(e,"rotation",0.,-180.,180.)?,"color":color,"x":x,"y":y,"w":width,"h":height,"fontSize":font,"autoFit":auto,"outline":n(e,"outline",0.,0.,8.)?,"gradient":gradient,"gradientAngle":n(e,"gradientAngle",90.,-360.,360.)?,"textColor":if dark>light{"#000000"}else{"#FFFFFF"},"textStroke":n(e,"textStroke",0.,0.,1.)?,"radius":n(e,"radius",0.,0.,100.)?,"text":s(e,"text","").chars().take(120).collect::<String>(),"value":n(e,"value",1.,0.,1.)?}))
+        out.push(json!({"font":font_face,"transition":n(e,"transition",0.,0.,1.)?,"toggle":toggle,"hidden":e["hidden"]==true,"name":name,"type":kind,"align":align,"rotation":n(e,"rotation",0.,-180.,180.)?,"color":color,"x":x,"y":y,"w":width,"h":height,"fontSize":font,"autoFit":auto,"outline":n(e,"outline",0.,0.,8.)?,"gradient":gradient,"gradientAngle":n(e,"gradientAngle",90.,-360.,360.)?,"textColor":if dark>light{"#000000"}else{"#FFFFFF"},"textStroke":n(e,"textStroke",0.,0.,1.)?,"radius":n(e,"radius",0.,0.,100.)?,"text":s(e,"text","").chars().take(120).collect::<String>(),"value":n(e,"value",1.,0.,1.)?}))
     }
     for el in &out {
         if el["toggle"] != "" && !out.iter().any(|x| x["name"] == el["toggle"]) {
@@ -262,6 +272,48 @@ pub(super) fn animate(a: &Value, rig: &str, duration: f32) -> Result<Value> {
         }
         curves.insert(name, keys);
     }
+    if a.get("reach").is_some() {
+        if rig != "R15" {
+            return Err("La cinématique à deux segments nécessite R15".into());
+        }
+        let mut upper = vec![];
+        let mut lower = vec![];
+        let reach = &a["reach"];
+        let side = s(reach, "side", "right");
+        let (u, l) = match side {
+            "right" => ("RightUpperArm", "RightLowerArm"),
+            "left" => ("LeftUpperArm", "LeftLowerArm"),
+            _ => return Err("Côté invalide".into()),
+        };
+        if curves.contains_key(u) || curves.contains_key(l) {
+            return Err("Piste du bras déjà définie".into());
+        }
+        let a1 = n(reach, "upper", 0.86, 0.1, 5.)?;
+        let a2 = n(reach, "lower", 0.82, 0.1, 5.)?;
+        let mut prev = -1.;
+        for k in list(reach, "targets", 24)? {
+            let time = n(k, "time", 0., 0., duration)?;
+            let forward = n(k, "forward", 0., -10., 10.)?;
+            let down = n(k, "down", 1., -10., 10.)?;
+            let radius = forward.hypot(down);
+            if time <= prev || radius < 0.0001 || radius < (a1 - a2).abs() || radius > a1 + a2 {
+                return Err("Cible hors de portée ou temps non croissants".into());
+            }
+            prev = time;
+            times.push(time);
+            let bend = ((radius * radius - a1 * a1 - a2 * a2) / (2. * a1 * a2))
+                .clamp(-1., 1.)
+                .acos();
+            let shoulder = forward.atan2(down) - (a2 * bend.sin()).atan2(a1 + a2 * bend.cos());
+            if shoulder.abs() > 2.95 || bend > 2.8 {
+                return Err("Angle du bras hors limite".into());
+            }
+            upper.push((time, [shoulder.to_degrees(), 0., 0.], [0.; 3]));
+            lower.push((time, [bend.to_degrees(), 0., 0.], [0.; 3]));
+        }
+        curves.insert(u, upper);
+        curves.insert(l, lower);
+    }
     let easing = s(a, "easing", "smooth");
     if !matches!(easing, "linear" | "smooth" | "cubic" | "slerp") {
         return Err("Interpolation invalide".into());
@@ -413,7 +465,7 @@ pub(super) fn effects(a: &Value) -> Result<Value> {
         return Err("Débit maximal de 240 particules par seconde".into());
     }
     Ok(
-        json!({"name":clean_name(a,"Effet"),"position":vector(a,"position",[0.,3.,0.],-5000.,5000.)?,"emitters":layers,"preset":"custom"}),
+        json!({"area":n(a,"area",0.2,0.2,240.)?,"name":clean_name(a,"Effet"),"position":vector(a,"position",[0.,3.,0.],-5000.,5000.)?,"emitters":layers,"preset":"custom"}),
     )
 }
 // Time-domain oscillator bank. SFX use seconds, notes use beats.
@@ -429,7 +481,8 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
     let mut left = vec![0f32; count];
     let mut right = vec![0f32; count];
     let mut budget = 0;
-    let mut seed = 124u32;
+    let mut seed = whole(a, "seed", 124, 0, 100000)? as u32;
+    let mut score = vec![];
     let swing = if music {
         n(a, "swing", 0., 0., 0.45)?
     } else {
@@ -474,6 +527,24 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
         let pan = n(v, "pan", 0., -1., 1.)?;
         let end_pan = n(v, "endPan", pan, -1., 1.)?;
         let gain = n(v, "gain", 0.55, 0., 1.)?;
+        if music {
+            let channel = match s(v, "wave", "sine") {
+                "piano" => 0,
+                "pluck" => 2,
+                "brass" => 3,
+                "fm" => 4,
+                "bell" => 5,
+                "noise" => 9,
+                _ => 1,
+            };
+            score.push(json!([
+                start / scale,
+                (start + len) / scale,
+                n(v, "midi", 60., 12., 108.)?,
+                gain,
+                channel
+            ]));
+        }
         let attack = n(v, "attack", 0.008, 0., 5.)?.max(0.0001);
         let release = n(v, "release", 0.09, 0., 5.)?.max(0.001);
         let decay = n(v, "decay", 1.3, 0., 60.)?;
@@ -649,12 +720,62 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
             *r = mid - side;
         }
     }
-    let peak = left.iter().chain(&right).fold(1f32, |p, x| p.max(x.abs()));
+    let bass = 10f32.powf(n(a, "bassDb", 0., -15., 15.)? / 20.);
+    let high = 10f32.powf(n(a, "trebleDb", 0., -15., 15.)? / 20.);
+    let threshold = 10f32.powf(n(a, "thresholdDb", 0., -40., 0.)? / 20.);
+    let ratio = n(a, "ratio", 1., 1., 16.)?;
+    let mut env = 0f32;
+    let mut low = [0.; 2];
+    let mut lp = [0.; 2];
+    let channels = if stereo { 2 } else { 1 };
+    for i in 0..count {
+        let mut frame = [left[i], right[i]];
+        for k in 0..channels {
+            low[k] += coeff(170.) * (frame[k] - low[k]);
+            lp[k] += coeff(3600.) * (frame[k] - lp[k]);
+            frame[k] += low[k] * (bass - 1.) + (frame[k] - lp[k]) * (high - 1.);
+        }
+        let level = frame[0].abs().max(frame[1].abs());
+        env += (level - env) * if level > env { coeff(80.) } else { coeff(3.) };
+        let gain = if env > threshold {
+            (env / threshold).powf(1. / ratio - 1.)
+        } else {
+            1.
+        };
+        left[i] = frame[0] * gain;
+        right[i] = frame[1] * gain;
+    }
+    let seamless = a["loop"] == true;
+    if seamless {
+        // Smooth both endpoints toward the same sample while retaining the bar duration.
+        for samples in [&mut left, &mut right] {
+            let window = (sr as usize / 90).min(count / 4);
+            for j in 0..window {
+                let t = j as f32 / window as f32;
+                let weight = 0.25 * (1. + (t * std::f32::consts::PI).cos());
+                let diff = (samples[count - 1 - j] - samples[j]) * weight;
+                samples[j] += diff;
+                samples[count - 1 - j] -= diff;
+            }
+        }
+    }
+    let peak = left.iter().chain(&right).fold(
+        if a["normalize"] == true {
+            0.00001f32
+        } else {
+            1f32
+        },
+        |p, x| p.max(x.abs()),
+    );
     let volume = n(a, "volume", 0.75, 0., 1.)? / peak;
     let mut pcm = Vec::new();
     for i in 0..count {
         for v in [left[i], right[i]].iter().take(if stereo { 2 } else { 1 }) {
-            let fade = ((count - i) as f32 / 240.).min(1.);
+            let fade = if seamless {
+                1.
+            } else {
+                ((count - i) as f32 / 240.).min(1.)
+            };
             pcm.extend(((v * volume * 32766. * fade) as i16).to_le_bytes())
         }
     }
@@ -666,6 +787,10 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
     }
     meta["channels"] = json!(if stereo { 2 } else { 1 });
     meta["voices"] = json!(voices.len());
+    if music {
+        meta["score"] = json!(score);
+    }
+    meta["loop"] = json!(seamless);
     Ok((bytes, meta))
 }
 
@@ -816,4 +941,40 @@ mod fidelity {
         );
         assert!(geometry::terrain(&json!({"biome":"bad"})).is_err());
     }
+}
+
+#[test]
+fn reach_target_fk_and_theme() {
+    let a = json!({"tracks":[{"joint":"Head","keys":[{"time":0}]}],"reach":{"side":"left","upper":1,"lower":1,"targets":[{"time":0,"forward":1,"down":1}]}});
+    let pose = animate(&a, "R15", 2.).unwrap();
+    let rotation = |name: &str| {
+        (pose["frames"][0]["poses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap()["rotation"][0]
+            .as_f64()
+            .unwrap())
+        .to_radians()
+    };
+    let shoulder = rotation("LeftUpperArm");
+    let arm = shoulder + rotation("LeftLowerArm");
+    assert!(
+        (shoulder.sin() + arm.sin() - 1.).abs() < 1e-5
+            && (shoulder.cos() + arm.cos() - 1.).abs() < 1e-5
+    );
+    assert!(animate(&a, "R6", 2.).is_err());
+    let ui=layout(&json!({"palette":{"accent":"#DCBBFF"},"elements":[{"type":"button","token":"accent","font":"bold"}]}),640.,480.).unwrap();
+    assert_eq!(ui["elements"][0]["color"], "#DCBBFF");
+}
+
+#[test]
+fn midi_and_loop() {
+    let a = json!({"notes":[{"midi":64,"length":1,"wave":"piano"}],"bpm":120,"duration":0.5,"stereo":true,"loop":true,"thresholdDb":-18,"ratio":4,"bassDb":3,"exportMidi":true});
+    let (w, mut meta) = audio(&a, true).unwrap();
+    let files = super::outputs::check("music", &w, &a, &mut meta).unwrap();
+    assert_eq!(&files[0].1[..4], b"MThd");
+    assert_eq!(&w[44..48], &w[w.len() - 4..]);
+    assert!(meta["qc"]["rms"].as_f64().unwrap() > 0.);
 }

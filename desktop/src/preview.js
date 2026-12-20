@@ -65,6 +65,8 @@ function screen(host, p) {
       n.style.whiteSpace = "normal";
       n.style.overflowWrap = "anywhere";
     }
+    if(item.font==="bold")n.style.fontWeight="750";
+    if(item.font==="mono")n.style.fontFamily="monospace";
     n.textContent = item.text || "";
     byName.set(item.name, n);
     n.hidden = !!item.hidden;
@@ -74,7 +76,11 @@ function screen(host, p) {
       n.style.cursor = "pointer";
       n.onclick = () => {
         const t = byName.get(item.toggle);
-        if (t) t.hidden = !t.hidden;
+        if (t) {
+          t.hidden=!t.hidden;
+          if (!t.hidden && item.transition && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+            t.animate([{opacity:0,translate:"0 -6%"},{opacity:1,translate:"0 0"}],{duration:1000*item.transition,easing:"ease-out"});
+        }
       };
       n.onkeydown = (e) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -139,6 +145,7 @@ function particles(host, p) {
   const layers = (p.emitters || [p])
     .slice(0, 6)
     .map((layer) => ({ p: layer, carry: 0, cloud: [] }));
+  const pArea=Number(p.area)||0;
   const extent = Math.max(
     3,
     ...layers.map(
@@ -186,8 +193,8 @@ function particles(host, p) {
           lifetime:
             p.lifetime *
             (1 + (p.lifetimeVariance || 0) * (2 * Math.random() - 1)),
-          x: 0,
-          y: 0,
+          x: ((pArea || 0)*(Math.random()-0.5)),
+          y: pArea>1 ? extent*0.68 : 0,
           dx: speed * Math.sin(angle),
           dy: speed * Math.cos(angle),
         });

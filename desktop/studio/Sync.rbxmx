@@ -692,6 +692,10 @@ local function emit(p,a)
 end
 handlers.create_vfx=function(a)
     local p=anchor(a)
+    if a.area then
+        local side=math.clamp(tonumber(a.area) or 0.2,0.2,240)
+        p.Size=Vector3.new(side,0.2,side)
+    end
     if a.emitters then
         assert(#a.emitters>=1 and #a.emitters<=6,"Nombre de couches invalide")
         for _,layer in ipairs(a.emitters) do emit(p,layer) end
@@ -707,6 +711,8 @@ handlers.create_sound=function(a)
     local sound=Instance.new("Sound")
     sound.SoundId="rbxassetid://"..a.assetId
     sound.Volume=math.clamp(tonumber(a.volume) or 0.5,0,2)
+    sound.RollOffMinDistance=math.clamp(tonumber(a.minDistance) or 10,0.1,1000)
+    sound.RollOffMaxDistance=math.clamp(tonumber(a.maxDistance) or 1000,sound.RollOffMinDistance,10000)
     sound.Looped=a.loop==true
     sound.Parent=p
     p.Parent=getRoot()
@@ -814,7 +820,7 @@ handlers.create_ui=function(a)
         end
         if class~="Frame" then
             box.TextStrokeTransparency=1-fraction(item.textStroke)
-            box.Font=Enum.Font.GothamMedium
+            box.Font=item.font=="mono" and Enum.Font.Code or item.font=="bold" and Enum.Font.GothamBold or Enum.Font.GothamMedium
             box.Text=tostring(item.text or ""):sub(1,150)
             box.TextWrapped=true
             if item.autoFit then
@@ -843,6 +849,7 @@ handlers.create_ui=function(a)
         el.Visible=not item.hidden
         if item.type=="button" and item.toggle and item.toggle~="" then
             el:SetAttribute("ToggleTarget",item.toggle)
+            el:SetAttribute("Transition",math.clamp(tonumber(item.transition) or 0,0,1))
             links=true
         end
     end
@@ -855,7 +862,18 @@ for _,button in ipairs(script.Parent:GetChildren()) do
     if name and button:IsA("GuiButton") then
         local layer=script.Parent:FindFirstChild(name)
         if layer and layer:IsA("GuiObject") then
-            button.Activated:Connect(function() layer.Visible=not layer.Visible end)
+            local rest=layer.Position
+            local tween
+            button.Activated:Connect(function()
+                if tween then tween:Cancel() end
+                layer.Visible=not layer.Visible
+                local duration=button:GetAttribute("Transition") or 0
+                if layer.Visible and duration>0 then
+                    layer.Position=rest-UDim2.fromScale(0,0.01)
+                    tween=game:GetService("TweenService"):Create(layer,TweenInfo.new(duration,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),{Position=rest})
+                    tween:Play()
+                end
+            end)
         end
     end
 end

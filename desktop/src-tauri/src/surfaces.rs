@@ -1,6 +1,6 @@
 //! Embedded, tileable surface maps and rigid GLB motion. No network resources.
 use super::*;
-fn tile(material: &str) -> Result<[Vec<u8>; 2]> {
+fn tile(material: &str) -> Result<[Vec<u8>; 3]> {
     let mut pixels = Vec::new();
     let mut seed = 0x9a37_u32;
     for y in 0..128 {
@@ -19,7 +19,17 @@ fn tile(material: &str) -> Result<[Vec<u8>; 2]> {
                         223. + 12. * rings + 7. * vein + 19. * grain
                     }
                 }
-                "aluminium" => 240. + 7. * (b * 43.).sin() + 10. * grain,
+                "asphalt" => 206. + 52. * grain + 7. * vein,
+                "fabric" => 218. + 13. * (a * 44.).sin() * (b * 44.).cos() + 11. * grain,
+                "leather" => {
+                    217. + 9. * vein + 27. * grain - 19. * (b * 11. + vein).sin().abs().powf(8.)
+                }
+                "plastic" => 250. + 5. * grain,
+                "wet" => 232. + 7. * vein + 13. * grain,
+                "weathered" => {
+                    201. + 17. * vein + 52. * grain - 43. * (a * 6. + vein).cos().max(0.).powf(12.)
+                }
+                "steel" | "aluminium" => 240. + 7. * (b * 43.).sin() + 10. * grain,
                 "stone" => {
                     218. + 15. * vein + 27. * grain - 19. * (a * 7. + vein).sin().abs().powf(12.)
                 }
@@ -47,9 +57,15 @@ fn tile(material: &str) -> Result<[Vec<u8>; 2]> {
             normals.extend([dx, dy, 1.].map(|v| (127.5 + v * scale).round() as u8));
         }
     }
+    let mut packed = Vec::with_capacity(pixels.len() * 3);
+    for &l in &pixels {
+        let metal = if material == "weathered" { l } else { 255 };
+        packed.extend([255, 255 - (l / 3), metal]);
+    }
     Ok([
         encode(&pixels, png::ColorType::Grayscale)?,
         encode(&normals, png::ColorType::Rgb)?,
+        encode(&packed, png::ColorType::Rgb)?,
     ])
 }
 fn encode(pixels: &[u8], kind: png::ColorType) -> Result<Vec<u8>> {
@@ -77,7 +93,10 @@ pub(super) fn embed(doc: &mut Value, buf: &mut Vec<u8>) -> Result<usize> {
             j
         } else {
             let j = images.len();
-            for (kind, map) in ["albedo", "normal"].into_iter().zip(tile(&material)?) {
+            for (kind, map) in ["albedo", "normal", "roughnessMetallic"]
+                .into_iter()
+                .zip(tile(&material)?)
+            {
                 let views = doc["bufferViews"].as_array_mut().unwrap();
                 images.push(json!({"name":format!("{material}_{kind}"),"bufferView":views.len(),"mimeType":"image/png"}));
                 textures.push(json!({"source":textures.len()}));
@@ -90,6 +109,8 @@ pub(super) fn embed(doc: &mut Value, buf: &mut Vec<u8>) -> Result<usize> {
             ids.insert(material, j);
             j
         };
+        doc["materials"][i]["pbrMetallicRoughness"]["metallicRoughnessTexture"] =
+            json!({"index":id+2});
         doc["materials"][i]["normalTexture"] = json!({"index":id+1});
         doc["materials"][i]["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index":id});
     }

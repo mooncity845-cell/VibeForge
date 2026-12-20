@@ -83,17 +83,27 @@ pub struct Asset {
     pub created: u64,
     pub payload: Value,
 }
+#[path = "outputs.rs"]
+mod outputs;
 fn write_asset(
     root: &Path,
     kind: &str,
     name: String,
     ext: &str,
     bytes: Vec<u8>,
-    payload: Value,
+    mut payload: Value,
+    extras: outputs::Extras,
 ) -> Result<Asset> {
     let id = Uuid::new_v4().simple().to_string();
     let file = format!("{id}.{ext}");
-    fs::write(root.join(&file), &bytes).map_err(err)?;
+    let more: Vec<String> = extras
+        .iter()
+        .map(|(ext, _)| format!("{id}.{ext}"))
+        .collect();
+    if !more.is_empty() {
+        payload["exports"] = json!(more);
+    }
+    payload["extraBytes"] = json!(extras.iter().map(|(_, b)| b.len()).sum::<usize>());
     let asset = Asset {
         id: id.clone(),
         kind: kind.into(),
@@ -106,11 +116,31 @@ fn write_asset(
             .as_secs(),
         payload,
     };
-    fs::write(
-        root.join(format!("{id}.meta.json")),
-        serde_json::to_vec_pretty(&asset).map_err(err)?,
-    )
-    .map_err(err)?;
+    let metadata = serde_json::to_vec(&asset).map_err(err)?;
+    if metadata.len() > 512000 {
+        return Err("Métadonnées trop volumineuses".into());
+    }
+    let mut created = Vec::new();
+    let mut store = |name: &str, data: &[u8]| -> Result<()> {
+        use std::io::Write;
+        let path = root.join(name);
+        let mut f = std::fs::File::create_new(&path).map_err(err)?;
+        created.push(path);
+        f.write_all(data).map_err(err)
+    };
+    let written = (|| -> Result<()> {
+        store(&asset.file, &bytes)?;
+        for (name, (_, data)) in more.iter().zip(extras.iter()) {
+            store(name, data)?
+        }
+        store(&format!("{id}.meta.json"), &metadata)
+    })();
+    if let Err(e) = written {
+        for file in created {
+            let _ = fs::remove_file(file);
+        }
+        return Err(e);
+    }
     Ok(asset)
 }
 pub fn assets(path: &str) -> Result<Vec<Asset>> {
@@ -185,7 +215,14 @@ fn normal(a: V, b: V, c: V) -> V {
 }
 impl Mesh {
     fn tri(&mut self, a: V, b: V, c: V, color: V) {
-        if a == b || b == c || c == a {
+        let u = sub(b, a);
+        let v = sub(c, a);
+        let cross = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        if cross.iter().all(|x| x.abs() < 1e-10) {
             return;
         }
         let n = normal(a, b, c);
@@ -647,7 +684,9 @@ pub fn generate(path: &str, kind: &str, a: Value) -> Result<Asset> {
         }
         _ => return Err("Moteur inconnu".into()),
     };
-    write_asset(&root, kind, name, ext, bytes, data)
+    let mut data = data;
+    let extras = outputs::check(kind, &bytes, &a, &mut data)?;
+    write_asset(&root, kind, name, ext, bytes, data, extras)
 }
 #[cfg(test)]
 mod tests {
@@ -798,7 +837,7 @@ mod production6 {
         assert_eq!(doc["animations"][0]["channels"][0]["target"]["node"], 1);
         assert_eq!(doc["nodes"][1]["translation"][0], -1.);
         assert_eq!(meta["textures"], 2);
-        assert_eq!(doc["images"].as_array().unwrap().len(), 4);
+        assert_eq!(doc["images"].as_array().unwrap().len(), 6);
         for m in doc["materials"].as_array().unwrap() {
             assert_eq!(
                 m["normalTexture"]["index"],
@@ -854,4 +893,21 @@ mod production6 {
         music["swing"] = json!(0.3);
         assert_ne!(before, wav(&music, true).unwrap().0);
     }
+}
+
+#[test]
+fn loft_and_export() {
+    let opts = json!({"parts":[{"shape":"loft","sections":[{"y":-0.5},{"y":0.5,"rx":0.25}]},{"shape":"opening"},{"shape":"extrude","polygon":[[0,0,0],[1,0,0],[0,0,1]],"subdivide":1}],"export":true});
+    let (b, mut meta) = mesh(&opts, false).unwrap();
+    let files = outputs::check("3d", &b, &opts, &mut meta).unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(
+        std::str::from_utf8(&files[1].1)
+            .unwrap()
+            .lines()
+            .filter(|l| l.starts_with("f "))
+            .count(),
+        meta["triangles"].as_u64().unwrap() as usize
+    );
+    assert!(outputs::check("3d", &b[..b.len() - 1], &opts, &mut meta).is_err());
 }

@@ -1,6 +1,6 @@
 //! Mesh assembly in Y-up coordinates. One draw group per surface finish.
 use super::*;
-const SURFACES: [(&str, f32, f32, f32); 8] = [
+const SURFACES: [(&str, f32, f32, f32); 15] = [
     ("concrete", 0., 0.85, 1.),
     ("aluminium", 0.76, 0.31, 1.),
     ("glass", 0.08, 0.12, 0.43),
@@ -9,6 +9,13 @@ const SURFACES: [(&str, f32, f32, f32); 8] = [
     ("stone", 0., 0.93, 1.),
     ("water", 0.12, 0.15, 0.84),
     ("paint", 0.03, 0.47, 1.),
+    ("steel", 0.92, 0.42, 1.),
+    ("asphalt", 0., 0.96, 1.),
+    ("leather", 0., 0.63, 1.),
+    ("plastic", 0., 0.41, 1.),
+    ("fabric", 0., 0.94, 1.),
+    ("wet", 0., 0.18, 1.),
+    ("weathered", 0.56, 0.79, 1.),
 ];
 pub(super) struct Scene(pub(super) Vec<Mesh>);
 impl Scene {
@@ -241,6 +248,7 @@ pub(super) fn compose(a: &Value) -> Result<(Vec<u8>, Value)> {
         scene.0.extend(Scene::new().0);
     }
     let mut budget = 0;
+    let mut bounds = vec![];
     for p in parts {
         let owner = whole(p, "hinge", 0, 0, hinges.len())?;
         let pivot = if owner == 0 {
@@ -371,6 +379,103 @@ pub(super) fn compose(a: &Value) -> Result<(Vec<u8>, Value)> {
                     prev = ring;
                 }
             }
+            "loft" | "extrude" => {
+                let seg = whole(p, "segments", 24, 6, 64)?;
+                let contours: Vec<Vec<V>> = if shape == "loft" {
+                    let mut previous = -2.;
+                    let mut out = vec![];
+                    for section in list(p, "sections", 32)? {
+                        let y = n(section, "y", 0., -1., 1.)?;
+                        if y <= previous {
+                            return Err("Sections non ordonnées".into());
+                        }
+                        previous = y;
+                        let rx = n(section, "rx", 0.5, 0.001, 1.)?;
+                        let rz = n(section, "rz", 0.5, 0.001, 1.)?;
+                        let x = n(section, "x", 0., -1., 1.)?;
+                        let z = n(section, "z", 0., -1., 1.)?;
+                        out.push(
+                            (0..seg)
+                                .map(|k| {
+                                    let (sin, cos) =
+                                        (std::f32::consts::TAU * k as f32 / seg as f32).sin_cos();
+                                    [
+                                        (x + rx * cos) * size[0],
+                                        y * size[1],
+                                        (z + rz * sin) * size[2],
+                                    ]
+                                })
+                                .collect(),
+                        );
+                    }
+                    out
+                } else {
+                    let mut poly = vec![];
+                    for v in list(p, "polygon", 48)? {
+                        let [x, _, z] = triple(v, -1., 1.)?;
+                        poly.push([x * size[0], 0., z * size[2]]);
+                    }
+                    if poly.len() < 3 {
+                        return Err("Contour incomplet".into());
+                    }
+                    let side = |a: V, b: V, c: V| {
+                        (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0])
+                    };
+                    if side(poly[0], poly[1], poly[2]) < 0. {
+                        poly.reverse()
+                    }
+                    for i in 0..poly.len() {
+                        let j = (i + 1) % poly.len();
+                        if poly
+                            .iter()
+                            .enumerate()
+                            .any(|(k, &c)| k != i && k != j && side(poly[i], poly[j], c) <= 1e-8)
+                        {
+                            return Err("Polygone convexe et sans doublons requis".into());
+                        }
+                    }
+                    [-0.5, 0.5]
+                        .into_iter()
+                        .map(|y| poly.iter().map(|v| [v[0], size[1] * y, v[2]]).collect())
+                        .collect()
+                };
+                if contours.len() < 2 {
+                    return Err("Deux sections requises".into());
+                }
+                for pair in contours.windows(2) {
+                    let (u, v) = (&pair[0], &pair[1]);
+                    for i in 0..u.len() {
+                        let j = (i + 1) % u.len();
+                        m.quad(u[i], v[i], v[j], u[j], c)
+                    }
+                }
+                let bottom = &contours[0];
+                let top = contours.last().unwrap();
+                for i in 1..bottom.len() - 1 {
+                    m.tri(bottom[0], bottom[i], bottom[i + 1], c);
+                    m.tri(top[0], top[i + 1], top[i], c);
+                }
+            }
+            "opening" => {
+                // Box minus a rectangular through-cut. Four strips per face, no internal walls.
+                let [w, h, d] = size.map(|x| x * 0.5);
+                let x = n(p, "openingWidth", 0.65, 0.01, 0.99)? * w;
+                let y = n(p, "openingHeight", 0.65, 0.01, 0.99)? * h;
+                let corners = |a: f32, b: f32, z| [[-a, -b, z], [a, -b, z], [a, b, z], [-a, b, z]];
+                let [a, b, u, v] = [
+                    corners(w, h, -d),
+                    corners(w, h, d),
+                    corners(x, y, -d),
+                    corners(x, y, d),
+                ];
+                for i in 0..4 {
+                    let j = (i + 1) % 4;
+                    m.quad(a[i], a[j], b[j], b[i], c);
+                    m.quad(u[i], v[i], v[j], u[j], c);
+                    m.quad(a[j], a[i], u[i], u[j], c);
+                    m.quad(b[i], b[j], v[j], v[i], c);
+                }
+            }
             "mesh" => {
                 for tri in list(p, "triangles", 512)? {
                     let Some(t) = tri.as_array().filter(|t| t.len() == 3) else {
@@ -388,10 +493,32 @@ pub(super) fn compose(a: &Value) -> Result<(Vec<u8>, Value)> {
             }
             _ => return Err("Forme inconnue".into()),
         }
+        if m.p.is_empty() {
+            return Err("Pièce dégénérée".into());
+        }
+        for _ in 0..whole(p, "subdivide", 0, 0, 2)? {
+            if budget + count * m.p.len() / 9 * 4 > 60000 {
+                return Err("Subdivision trop dense".into());
+            }
+            let mut finer = Mesh::default();
+            let mid = |a: V, b: V| std::array::from_fn(|i| (a[i] + b[i]) * 0.5);
+            for t in m.p.chunks_exact(9) {
+                let a = [t[0], t[1], t[2]];
+                let b = [t[3], t[4], t[5]];
+                let z = [t[6], t[7], t[8]];
+                let (ab, az, bz) = (mid(a, b), mid(a, z), mid(b, z));
+                for [i, j, k] in [[a, ab, az], [ab, b, bz], [az, bz, z], [ab, bz, az]] {
+                    finer.tri(i, j, k, c)
+                }
+            }
+            m = finer;
+        }
         budget += count * m.p.len() / 9;
         if budget > 60000 {
             return Err("Plus de 60 000 triangles, réduire les répétitions ou segments".into());
         }
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
         for i in 0..count {
             for t in m.p.chunks_exact(9) {
                 let v = |k: usize| {
@@ -401,11 +528,23 @@ pub(super) fn compose(a: &Value) -> Result<(Vec<u8>, Value)> {
                     }
                     v
                 };
-                scene.0[owner * SURFACES.len() + mat].tri(v(0), v(3), v(6), c)
+                let [a, b, z] = [v(0), v(3), v(6)];
+                if i == 0 {
+                    for q in [a, b, z] {
+                        for k in 0..3 {
+                            lo[k] = lo[k].min(q[k] + pivot[k]);
+                            hi[k] = hi[k].max(q[k] + pivot[k]);
+                        }
+                    }
+                }
+                scene.0[owner * SURFACES.len() + mat].tri(a, b, z, c)
             }
         }
+        bounds.push(json!({"name":clean_name(p,shape),"min":lo,"max":hi,"repeat":count,"step":step,"pivot":pivot,"hinge":owner,"collision":p["collision"]!=false&&shape!="opening"&&mat!=2&&mat!=4}));
     }
-    scene.finish("assembly", a, hinges)
+    let (bytes, mut meta) = scene.finish("assembly", a, hinges)?;
+    meta["bounds"] = json!(bounds);
+    Ok((bytes, meta))
 }
 pub(super) fn building(a: &Value) -> Result<(Vec<u8>, Value)> {
     let w = n(a, "width", 24., 4., 100.)?;
@@ -792,6 +931,26 @@ pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
             }
         }
     }
+    let district = a["district"] == true;
+    let plateau = (water + 0.12).min(1.);
+    if district {
+        if w < 100. || d < 100. || r < 40 || water < 0.08 || water > 0.6 {
+            return Err(
+                "Quartier côtier : largeur/profondeur ≥ 100, résolution ≥ 40, eau de 0.08 à 0.6"
+                    .into(),
+            );
+        }
+        for (i, y) in heights.iter_mut().enumerate() {
+            let x = (i % stride) as f32 / r as f32 - 0.5;
+            let z = (i / stride) as f32 / r as f32 - 0.5;
+            let extent = x.abs().max(z.abs());
+            let f = ((0.45 - extent) * 12.5).clamp(0., 1.);
+            *y += f * (plateau - *y);
+            let channel = (x + 0.008 * (z * 16.).sin()).abs();
+            let cut = ((0.052 - channel) * 48.).clamp(0., 1.);
+            *y += cut * ((water - 0.08) - *y);
+        }
+    }
     let pt = |i: usize| {
         [
             w * ((i % stride) as f32 / r as f32 - 0.5),
@@ -916,16 +1075,215 @@ pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
             [0.022, 0.32, 0.39],
         )
     }
+    let mut zones = vec![];
+    if district {
+        let y = plateau * h;
+        let asphalt = [0.085, 0.096, 0.125];
+        let curb = [0.66, 0.63, 0.56];
+        let mut block =
+            |mat, x, dy, z, sx, sy, sz, col| scene.block(mat, [x, y + dy, z], [sx, sy, sz], col);
+        for j in -1..=1 {
+            let z = j as f32 * 0.29 * d;
+            block(9, 0., 0.06, z, w * 0.7, 0.12, 6., asphalt);
+            for k in -8..=8 {
+                let x = k as f32 * w * 0.04;
+                if (x.abs() - w * 0.21).abs() > 4. {
+                    block(7, x, 0.132, z, 1.9, 0.024, 0.13, [1., 0.83, 0.4])
+                }
+            }
+            for side in [-1., 1.] {
+                block(8, 0., 0.51, z + side * 2.94, w * 0.155, 0.76, 0.12, curb);
+                block(
+                    0,
+                    side * w * 0.027,
+                    -(plateau * h - water * h) * 0.5,
+                    z,
+                    1.,
+                    (plateau - water) * h,
+                    5.6,
+                    curb,
+                );
+            }
+        }
+        for side in [-1., 1.] {
+            let lane = side * 0.21 * w;
+            for j in [-1., 1.] {
+                let z = j * 0.145 * d;
+                block(9, lane, 0.06, z, 6., 0.12, 0.29 * d - 6., asphalt);
+                for k in -2..=2 {
+                    block(
+                        7,
+                        lane,
+                        0.132,
+                        z + k as f32 * 0.04 * d,
+                        0.13,
+                        0.024,
+                        2.,
+                        [1., 0.85, 0.5],
+                    )
+                }
+                for sign in [-1., 1.] {
+                    let x = lane + sign * 0.075 * w;
+                    let width = 0.15 * w - 6.2;
+                    let depth = 0.29 * d - 6.2;
+                    let f = noise(x, z, seed + 7);
+                    let park = side < 0. && sign > 0. && j < 0.;
+                    let floors = 2 + (f * 6.) as usize;
+                    zones.push(json!({"center":[x,y,z],"size":[width,depth],"type":if park{"park"}else if sign==side{"residential"}else{"commercial"},"floors":if park{0}else{floors}}));
+                    block(0, x, 0.12, z, width, 0.24, depth, curb);
+                    let bx = x + sign * 0.6;
+                    let bw = width - 4.;
+                    let bd = depth * 0.52;
+                    if !park {
+                        let facade = if sign == side {
+                            [0.75, 0.54 + f * 0.3, 0.4]
+                        } else {
+                            [0.43, 0.55, 0.64]
+                        };
+                        for floor in 0..floors {
+                            let base = 0.24 + floor as f32 * 3.2;
+                            // Entry faces the lane. Ground level has a clear opening and a rear wall.
+                            block(0, bx, base + 3.06, z, bw + 0.6, 0.28, bd + 0.5, facade);
+                            block(
+                                0,
+                                bx + sign * (bw * 0.5 - 0.12),
+                                base + 1.46,
+                                z,
+                                0.24,
+                                2.92,
+                                bd,
+                                facade,
+                            );
+                            for t in [-1., 1.] {
+                                block(
+                                    7,
+                                    bx,
+                                    base + 1.46,
+                                    z + t * (bd * 0.5 - 0.12),
+                                    bw,
+                                    2.92,
+                                    0.24,
+                                    [0.1, 0.19, 0.26],
+                                );
+                                block(
+                                    2,
+                                    bx - sign * bw * 0.5,
+                                    base + 1.46,
+                                    z + t * (bd * 0.25 + 0.6),
+                                    0.17,
+                                    2.92,
+                                    bd * 0.5 - 1.2,
+                                    [0.17, 0.49, 0.64],
+                                );
+                                block(
+                                    1,
+                                    bx - sign * bw * 0.5,
+                                    base + 1.46,
+                                    z + t * 1.25,
+                                    0.37,
+                                    2.92,
+                                    0.19,
+                                    facade,
+                                );
+                            }
+                            if floor > 0 {
+                                block(
+                                    0,
+                                    bx - sign * bw * 0.5,
+                                    base + 1.46,
+                                    z,
+                                    0.2,
+                                    2.92,
+                                    2.4,
+                                    facade,
+                                )
+                            }
+                        }
+                        if depth > 26. {
+                            block(9, x, 0.26, z + depth * 0.38, bw, 0.04, 4.6, asphalt);
+                            for n in 0..=(bw / 2.5) as i32 {
+                                block(
+                                    7,
+                                    x - bw / 2. + n as f32 * 2.5,
+                                    0.29,
+                                    z + depth * 0.38,
+                                    0.08,
+                                    0.02,
+                                    4.4,
+                                    [0.95; 3],
+                                )
+                            }
+                        }
+                    } else {
+                        block(
+                            7,
+                            x,
+                            0.27,
+                            z,
+                            width - 2.,
+                            0.06,
+                            depth - 2.,
+                            [0.15, 0.37, 0.12],
+                        )
+                    }
+                    for n in 0..if park { 9 } else { 2 } {
+                        let tx = x + (noise(x, n as f32, seed + 83) - 0.5) * (width - 3.);
+                        let tz = z + if park {
+                            (noise(z, n as f32, seed + 97) - 0.5) * (depth - 3.)
+                        } else {
+                            -depth * 0.38
+                        };
+                        let height = 3.1 + noise(tx, tz, seed) * 2.8;
+                        block(
+                            3,
+                            tx,
+                            height * 0.5,
+                            tz,
+                            0.28,
+                            height,
+                            0.28,
+                            [0.31, 0.18, 0.075],
+                        );
+                        for k in 0..3 {
+                            let size = 2.8 - k as f32 * 0.64;
+                            block(
+                                7,
+                                tx,
+                                height - 0.55 + k as f32 * 0.8,
+                                tz,
+                                size,
+                                0.9,
+                                size,
+                                [0.065 + 0.03 * k as f32, 0.24 + 0.05 * k as f32, 0.115],
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
     let (b, mut meta) = scene.finish("terrain", a, &[])?;
     meta["seed"] = json!(seed);
     meta["resolution"] = json!(r);
     meta["biome"] = json!(biome);
+    if district {
+        meta["zones"] = json!(zones);
+        meta["bridges"] = json!(3);
+    }
     Ok((b, meta))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn district_includes_roads_and_bridges() {
+        let a = json!({"width":160,"depth":155,"resolution":100,"district":true,"textured":false});
+        let (bytes, meta) = terrain(&a).unwrap();
+        assert_eq!(meta["zones"].as_array().unwrap().len(), 8);
+        assert_eq!(meta["bridges"], 3);
+        assert_eq!(bytes, terrain(&a).unwrap().0);
+    }
     #[test]
     fn indexed_glb_preserves_triangle_count_and_alignment() {
         let (glb, meta) = terrain(&json!({"resolution":80})).unwrap();
