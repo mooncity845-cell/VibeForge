@@ -24,10 +24,12 @@ fn starter_kit(project: String) -> VfResult<usize> {
 }
 #[tauri::command]
 fn companion(state: tauri::State<SyncState>, enable: bool) -> VfResult<String> {
+    let auto = state.status()["autonomous"] == true;
     let active = state.pause_for_update()?;
     let result = sync::companion(enable);
     if active {
         state.toggle(true)?;
+        state.autonomy(auto)?;
     }
     result
 }
@@ -40,8 +42,24 @@ fn plugin() -> VfResult<String> {
     sync::install()
 }
 #[tauri::command]
-fn server(state: tauri::State<SyncState>, enabled: bool) -> VfResult<Value> {
+fn trust_window(state: tauri::State<SyncState>, id: String) -> VfResult<()> {
+    state.trust_window(&id)
+}
+#[tauri::command]
+fn autonomy(state: tauri::State<SyncState>, enabled: bool) -> VfResult<Value> {
+    state.autonomy(enabled)?;
+    Ok(state.status())
+}
+#[tauri::command]
+fn server(
+    state: tauri::State<SyncState>,
+    enabled: bool,
+    autonomous: Option<bool>,
+) -> VfResult<Value> {
     state.toggle(enabled)?;
+    if enabled {
+        state.autonomy(autonomous == Some(true))?;
+    }
     Ok(state.status())
 }
 #[tauri::command]
@@ -179,10 +197,12 @@ fn apply_update(app: tauri::AppHandle, version: String) -> VfResult<()> {
             return Err("Ferme les terminaux ouverts avant de redémarrer.".into());
         }
         let bridge = app.state::<SyncState>();
+        let autonomous = bridge.status()["autonomous"] == true;
         let was_running = bridge.pause_for_update()?;
         if let Err(e) = app.state::<UpdateState>().launch(&version) {
             if was_running {
                 bridge.toggle(true)?;
+                bridge.autonomy(autonomous)?;
             }
             return Err(e);
         }
@@ -254,6 +274,8 @@ fn main() {
             voice_input,
             plugin,
             companion,
+            autonomy,
+            trust_window,
             stop_studio_terminal,
             starter_kit,
             server,

@@ -147,6 +147,9 @@ struct State {
     local_job: Option<(Value, mpsc::Sender<Value>)>,
     reviews: std::collections::BTreeMap<std::path::PathBuf, Value>,
     pending: Option<Pending>,
+    autonomous: bool,
+    trusted: Option<(String, u64)>,
+    auto_count: u64,
     stopped: bool,
     epoch: u64,
     seen: Option<Instant>,
@@ -158,7 +161,78 @@ struct State {
     jobs: VecDeque<Job>,
     busy: Option<Job>,
 }
+// This preference is set by the desktop UI, never by an MCP request.
+// Studio window IDs are independent of the VibeForge plugin session.
+fn native_window(details: &Value) -> Option<&str> {
+    if details["action"] != "native"
+        || !matches!(
+            details["title"].as_str()?,
+            "search_game_tree"
+                | "inspect_instance"
+                | "script_read"
+                | "script_search"
+                | "script_grep"
+                | "get_studio_state"
+                | "start_stop_play"
+                | "get_console_output"
+                | "screen_capture"
+                | "character_navigation"
+                | "user_keyboard_input"
+                | "user_mouse_input"
+                | "search_asset"
+                | "wait_job_finished"
+                | "insert_asset"
+                | "playtest"
+        )
+    {
+        return None;
+    }
+    let id = details["args"]["studio_id"].as_str()?;
+    (!id.trim().is_empty()
+        && id.len() <= 256
+        && !id.chars().any(char::is_control)
+        && details["target"] == id)
+        .then_some(id)
+}
 impl State {
+    fn permitted(&self, d: &Value) -> bool {
+        if !self.autonomous || self.stopped {
+            return false;
+        }
+        match (d["action"].as_str(), d["title"].as_str()) {
+            (
+                Some("studio"),
+                Some(
+                    "create_parts" | "create_animation" | "create_vfx" | "create_ui"
+                    | "create_sound" | "create_script" | "sync_script" | "edit_selection"
+                    | "create_road" | "create_building",
+                ),
+            ) => self.connected() && self.writes && d["target"] == self.studio,
+            (Some("native"), Some("studio_output")) => {
+                self.connected() && d["target"] == self.studio
+            }
+            (Some("native"), Some("list_roblox_studios")) => true,
+            (Some("native"), _) => native_window(d).is_some_and(|id| {
+                self.trusted.as_ref().is_some_and(|(target, generation)| {
+                    id == target
+                        && *generation == crate::setup::terminal_generation()
+                        && (!d["outputScene"].is_string()
+                            || (self.connected() && d["outputScene"] == self.studio))
+                })
+            }),
+            _ => false,
+        }
+    }
+    fn set_autonomy(&mut self, enable: bool) {
+        if !enable || self.autonomous != enable {
+            self.trusted = None;
+            if self.autonomous && !enable {
+                self.jobs.clear();
+                self.epoch = self.epoch.wrapping_add(1);
+            }
+        }
+        self.autonomous = enable;
+    }
     fn connected(&self) -> bool {
         self.seen.is_some_and(|t| t.elapsed() < TIMEOUT)
     }
@@ -169,9 +243,10 @@ impl State {
             .filter(|(_, w)| w.last.elapsed() < TIMEOUT)
             .map(|(id, w)| json!({"id":id,"name":w.name,"selected":id==&self.selected}))
             .collect::<Vec<_>>();
-        json!({"running":true,"connected":self.connected(),"writes":self.writes&&self.connected(),"studio":self.studio,"session":self.id,"windows":windows,"protocol":if self.connected(){self.protocol}else{0},"pinned":if self.connected(){self.pins}else{0}})
+        json!({"autonomous":self.autonomous,"autoCount":self.auto_count,"running":true,"connected":self.connected(),"writes":self.writes&&self.connected(),"studio":self.studio,"session":self.id,"windows":windows,"protocol":if self.connected(){self.protocol}else{0},"pinned":if self.connected(){self.pins}else{0}})
     }
     fn clear(&mut self) {
+        self.trusted = None;
         self.epoch = self.epoch.wrapping_add(1);
         self.jobs.clear();
         self.busy = None;
@@ -377,7 +452,7 @@ struct Pending {
     answer: mpsc::Sender<bool>,
     start: Instant,
 }
-fn approve(state: &Mutex<State>, details: Value) -> Result<()> {
+fn approve(state: &Mutex<State>, mut details: Value) -> Result<()> {
     let (answer, rx) = mpsc::channel();
     let id = key();
     {
@@ -387,6 +462,14 @@ fn approve(state: &Mutex<State>, details: Value) -> Result<()> {
         }
         if st.pending.is_some() {
             return Err("Une confirmation est déjà en attente dans VibeForge.".into());
+        }
+        if st.permitted(&details) {
+            st.auto_count = st.auto_count.saturating_add(1);
+            return Ok(());
+        }
+        if st.autonomous && native_window(&details).is_some() {
+            details["remember"] = json!(true);
+            details["generation"] = json!(crate::setup::terminal_generation());
         }
         st.pending = Some(Pending {
             id: id.clone(),
@@ -406,6 +489,9 @@ fn approve(state: &Mutex<State>, details: Value) -> Result<()> {
     Ok(())
 }
 fn decide(state: &Mutex<State>, id: &str, allow: bool) -> Result<()> {
+    resolve(state, id, allow, false)
+}
+fn resolve(state: &Mutex<State>, id: &str, allow: bool, remember: bool) -> Result<()> {
     let mut st = state.lock().unwrap();
     if !st
         .pending
@@ -415,10 +501,24 @@ fn decide(state: &Mutex<State>, id: &str, allow: bool) -> Result<()> {
         return Err("Demande expirée.".into());
     }
     let pending = st.pending.take().unwrap();
+    let trusted = if remember && allow && st.autonomous && pending.details["remember"] == true {
+        let target = native_window(&pending.details).ok_or("Scène invalide")?;
+        let generation = crate::setup::terminal_generation();
+        if pending.details["generation"] != generation {
+            return Err("Le terminal a changé.".into());
+        }
+        Some((target.to_owned(), generation))
+    } else {
+        None
+    };
     pending
         .answer
         .send(allow)
-        .map_err(|_| "Demande expirée.".to_string())
+        .map_err(|_| "Demande expirée.".to_string())?;
+    if trusted.is_some() {
+        st.trusted = trusted;
+    }
+    Ok(())
 }
 // Bind a console grant to one plugin connection, independently of native Studio IDs.
 fn output_target(state: &Mutex<State>, session: &Value) -> Result<(u64, String)> {
@@ -696,6 +796,23 @@ impl Bridge {
         }
         Ok(board.clone())
     }
+    pub fn autonomy(&self, enabled: bool) -> Result<()> {
+        let guard = self.0.lock().unwrap();
+        let Some(r) = guard.as_ref() else {
+            return Ok(());
+        };
+        let mut st = r.state.lock().unwrap();
+        if enabled && st.pending.is_some() {
+            return Err("Réponds d’abord à la demande en cours.".into());
+        }
+        st.set_autonomy(enabled);
+        Ok(())
+    }
+    pub fn trust_window(&self, id: &str) -> Result<()> {
+        let guard = self.0.lock().unwrap();
+        let r = guard.as_ref().ok_or("Serveur arrêté.")?;
+        resolve(&r.state, id, true, true)
+    }
     pub fn answer(&self, id: &str, allow: bool) -> Result<()> {
         let guard = self.0.lock().unwrap();
         let r = guard.as_ref().ok_or("Serveur arrêté.")?;
@@ -909,6 +1026,68 @@ pub fn remote(name: &str, args: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn auto_mode_respects_local_write_grants_and_cloud_boundary() {
+        let mut st = State::default();
+        let create = json!({"action":"studio","title":"create_parts","target":"Île"});
+        st.dispatch(json!({"studio":"Île","id":"a","writes":true}))
+            .unwrap();
+        assert!(!st.permitted(&create));
+        st.set_autonomy(true);
+        assert!(st.permitted(&create));
+        for action in ["upload", "read", "other"] {
+            assert!(!st.permitted(&json!({"action":action,"title":"create_parts","target":"Île"})));
+        }
+        assert!(!st.permitted(&json!({"action":"studio","title":"create_script","target":"Autre"})));
+        st.dispatch(json!({"studio":"Île","id":"a","writes":false}))
+            .unwrap();
+        assert!(!st.permitted(&create));
+        assert!(st.permitted(&json!({"action":"native","title":"list_roblox_studios"})));
+        st.set_autonomy(false);
+        assert!(!st.permitted(&json!({"action":"native","title":"list_roblox_studios"})));
+    }
+
+    #[test]
+    fn native_trust_is_explicit_scoped_and_revocable() {
+        let state = Arc::new(Mutex::new(State::default()));
+        state.lock().unwrap().set_autonomy(true);
+        let request =
+            json!({"action":"native","title":"playtest","target":"A","args":{"studio_id":"A"}});
+        for remember in [false, true] {
+            let copy = state.clone();
+            let req = request.clone();
+            let work = thread::spawn(move || approve(&copy, req));
+            let start = Instant::now();
+            let id = loop {
+                if let Some(p) = state.lock().unwrap().pending.as_ref() {
+                    assert_eq!(p.details["remember"], true);
+                    break p.id.clone();
+                }
+                assert!(start.elapsed() < Duration::from_secs(3));
+                thread::sleep(Duration::from_millis(5))
+            };
+            resolve(&state, &id, true, remember).unwrap();
+            work.join().unwrap().unwrap();
+            assert_eq!(state.lock().unwrap().permitted(&request), remember);
+        }
+        approve(&state, request.clone()).unwrap();
+        let mut st = state.lock().unwrap();
+        assert_eq!(st.auto_count, 1);
+        assert!(!st.permitted(
+            &json!({"action":"native","title":"playtest","target":"B","args":{"studio_id":"B"}})
+        ));
+        for title in ["generate_mesh", "generate_avatar", "unknown"] {
+            assert!(!st.permitted(
+                &json!({"action":"native","title":title,"target":"A","args":{"studio_id":"A"}})
+            ))
+        }
+        st.set_autonomy(false);
+        st.set_autonomy(true);
+        assert!(!st.permitted(&request));
+        st.trusted = Some(("A".into(), crate::setup::terminal_generation()));
+        st.clear();
+        assert!(!st.permitted(&request));
+    }
     #[test]
     fn auto_connect_never_reuses_permissions() {
         let mut st = State::default();

@@ -1,3 +1,9 @@
+import {
+  configure,
+  permissionCards,
+  permissionNote,
+  automaticNote,
+} from "./onboarding.js";
 import { outputText, geometryText } from "./review.js";
 import { updates } from "./updates.js";
 import { compile, timelines } from "./versions.js";
@@ -141,7 +147,7 @@ let installation = {},
 $("#app").innerHTML = `<header>
 <button class="brand" data-do="home" title="VibeForge · Accueil">${logo} VibeForge</button><div class="tabs"></div>${btn("create", "Plus", "Nouveau projet")}
 <span class="space"></span><button class="search" data-do="find">${icon("Search", 14)} Aller à… <kbd>Ctrl K</kbd></button>
-<button class="sync" data-page="game"><i class="led"></i><span>Détection…</span></button>${btn("settings", "Settings2", "Paramètres")}<button class="account" id="account" data-do="account"></button></header>
+<button id="autoBadge" hidden title="Désactiver l’autonomie et revenir aux validations manuelles" data-do="manual">${icon("Sparkles", 14)} IA auto · Arrêter</button><button class="sync" data-page="game"><i class="led"></i><span>Détection…</span></button>${btn("settings", "Settings2", "Paramètres")}<button class="account" id="account" data-do="account"></button></header>
 <nav class="line" hidden><span id="sessionCount"></span><div class="switch">${Object.entries(
   views,
 )
@@ -199,7 +205,8 @@ const vault = timelines({
   icon,
   active: () => project,
   status: () => connected,
-  blocked: () => modal.open || approval.open || !!connected.pending,
+  blocked: () =>
+    configuring || modal.open || approval.open || !!connected.pending,
 });
 const activeFor = (p) =>
   sessions.filter((s) => s.project === p && !s.ended).length;
@@ -400,7 +407,7 @@ function confirmPending() {
     if (!p) answered = "";
     return;
   }
-  if (requestId === p.id || modal.open) return;
+  if (requestId === p.id || modal.open || configuring) return;
   requestId = p.id;
   const d = p.details,
     native = d.action === "native",
@@ -432,17 +439,25 @@ function confirmPending() {
         ? `<details><summary>Voir les paramètres</summary><pre>${esc(JSON.stringify(d.args, null, 2))}</pre></details>`
         : `<p class="filePath">${esc(d.path)}</p>`;
   approval.innerHTML = `<h2>${label}</h2><p>${studio ? "Scène" : "Compte"} · <b>${esc(d.target)}</b></p><strong dir="auto">${selectionEdit ? "Aperçu en studs" : esc(d.title)}</strong>${d.bytes ? `<p>${esc(d.kind)} · ${(d.bytes / 1024).toFixed(1)} Ko</p>` : ""}${details}<p>${logs ? "L’agent recevra les erreurs et avertissements de cette connexion. Ils peuvent contenir des informations privées." : native ? (d.title === "playtest" ? (d.outputScene ? `Le test lira aussi les nouvelles erreurs et alertes de VibeForge dans « ${esc(d.outputScene)} ». Vérifie que c’est la même scène. ` : "") + "Ce test peut simuler les commandes indiquées. Il lit aussi la console. L’agent recevra les résultats et les captures demandées. Vérifie la scène et les étapes." : "L’outil pourra modifier le jeu ou transmettre son résultat à l’agent. Les générations peuvent consommer ton quota.") : code ? "Les scripts client et serveur pourront s’exécuter pendant la prochaine partie." : selectionEdit ? "Seules ces pièces seront modifiées. Toute différence avec l’aperçu annule la demande." : studio ? "Cette action modifiera la scène ouverte dans Studio." : reading ? "L’agent recevra les informations renvoyées par Roblox." : "Le fichier sera envoyé sur le compte indiqué. Les limites et la modération Roblox s’appliquent."}</p><div class="line"><button autofocus class="secondary" id="deny">Refuser</button><button class="primary" id="accept">${native ? "Autoriser" : reading ? "Lire" : studio ? "Modifier" : "Envoyer"} une fois</button></div>`;
-  const answer = async (allow) => {
+  if (d.remember === true && native) {
+    $("#accept").parentElement.insertAdjacentHTML(
+      "beforebegin",
+      `<p>Tu peux autoriser les tests, les captures, la console et les insertions pour cette fenêtre jusqu’à la déconnexion. Les générations restent à confirmer.</p><button class="secondary" id="trust">Autoriser cette fenêtre pour la session</button>`,
+    );
+  }
+  const answer = async (allow, remember = false) => {
     if (requestId !== p.id) return;
     answered = p.id;
     requestId = "";
     approval.close();
     try {
-      await invoke("answer_request", { id: p.id, allow });
+      if (remember) await invoke("trust_window", { id: p.id });
+      else await invoke("answer_request", { id: p.id, allow });
     } catch (e) {
       notice(e);
     }
   };
+  if ($("#trust")) $("#trust").onclick = () => answer(true, true);
   $("#deny").onclick = () => answer(false);
   $("#accept").onclick = () => answer(true);
   approval.oncancel = (e) => {
@@ -672,7 +687,10 @@ async function setServer(enabled, b) {
   revision++;
   if (b) b.disabled = true;
   try {
-    const state = await invoke("server", { enabled });
+    const state = await invoke("server", {
+      enabled,
+      autonomous: saved("autonomous") === true,
+    });
     if (!state || state.running !== enabled)
       throw Error("Vérifie la connexion locale.");
     connected = state;
@@ -694,7 +712,10 @@ async function setServer(enabled, b) {
 }
 async function toggleServer(b) {
   const enabled = !connected.running;
-  if (await setServer(enabled, b)) save("autoStudio", enabled);
+  if (await setServer(enabled, b)) {
+    save("autoStudio", enabled);
+    if (enabled && !pluginOK) await verifyPlugin();
+  }
 }
 function connectionInfo() {
   const { running, connected: live, writes, windows = [] } = connected;
@@ -709,7 +730,9 @@ function connectionInfo() {
     return [
       connected.studio || "Studio connecté",
       writes
-        ? "Modifications autorisées. Chaque envoi reste soumis à ton accord."
+        ? connected.autonomous
+          ? "L’IA peut modifier cette scène et ses scripts sans validation répétée."
+          : "Modifications autorisées. Chaque envoi reste soumis à ton accord."
         : "Lecture seule. Pour modifier la scène, ouvre Plugins → VibeForge dans Studio.",
     ];
   if (serverError) return ["Connexion indisponible", serverError];
@@ -821,7 +844,11 @@ function showState() {
     $("#bridgeNote").textContent =
       terminalError ||
       (t?.active
-        ? "Session locale en arrière-plan. Les commandes de ton agent restent soumises à ton accord."
+        ? connected.autonomous
+          ? "Autonomie active · " +
+            (connected.autoCount || 0) +
+            " validations automatiques depuis la connexion."
+          : "Session locale en arrière-plan. Les commandes de ton agent restent soumises à ton accord."
         : "Le terminal démarre avec Studio si le serveur MCP officiel est disponible.");
   }
   if ($("#pairInfo")) {
@@ -1181,12 +1208,108 @@ async function refresh() {
     updateStatus();
   }
 }
+let configuring = false;
+async function changeAutonomy(enabled) {
+  const next = await invoke("autonomy", { enabled });
+  if (next) connected = next;
+  save("autonomous", enabled);
+  revision++;
+  updateStatus();
+}
+async function configureStudio(first) {
+  if (
+    configuring ||
+    changingServer ||
+    connected.pending ||
+    approval.open ||
+    modal.open
+  )
+    return;
+  configuring = true;
+  let changedPlugin = false;
+  try {
+    await detect();
+    const applied = await configure({
+      icon,
+      logo,
+      installed: installation,
+      clis,
+      agent: selected,
+      auto: saved("autonomous") === true,
+      online: automatic(),
+      first,
+      apply: async ({ connection, permission, agent }) => {
+        if (connected.pending || connected.terminal?.busy)
+          throw Error("Termine la demande Studio en cours.");
+        const online = connection !== "offline",
+          autonomous = permission === "auto";
+        const enablePlugin = connection === "both";
+        if (online && enablePlugin === !!installation.terminalOnly) {
+          plugin = await invoke("companion", { enable: enablePlugin });
+          installation.terminalOnly = !enablePlugin;
+          changedPlugin = true;
+        }
+        if (!first) {
+          if (!online && connected.running && !(await setServer(false)))
+            throw Error(serverError);
+          await changeAutonomy(autonomous);
+        }
+        save("agent", agent === "later" ? null : agent);
+        save("autoStudio", online);
+        save("autonomous", autonomous);
+      },
+    });
+    if (first) save("onboarding16", true);
+    if (first || applied) {
+      if (automatic() && !connected.running) await setServer(true);
+      await Promise.all([
+        detect(),
+        automatic() ? verifyPlugin() : Promise.resolve(),
+        poll(),
+      ]);
+      if (!first) settings("permissions");
+      if (changedPlugin)
+        notice("Relance Studio pour appliquer le changement de plugin.");
+    }
+  } finally {
+    configuring = false;
+    updateStatus();
+  }
+}
+function permissions(out) {
+  const active = saved("autonomous") === true;
+  out.classList.add("vfPermissions");
+  out.innerHTML = `<h1>Autorisations de l’IA</h1><p>Ce choix s’applique à tous les agents qui utilisent VibeForge sur ce PC.</p>${permissionCards(icon, active)}
+    <p id="autoExplain" ${active ? "" : "hidden"}>${automaticNote}</p>
+    <p>${permissionNote}</p><div class="line"><button id="saveMode" class="primary" disabled>Enregistrer</button><button id="wizard" class="secondary">${icon("Settings2", 15)} Refaire la configuration</button></div>`;
+  const wanted = () => $("input[name=permission]:checked").value === "auto";
+  out.onchange = () => {
+    $("#autoExplain").hidden = !wanted();
+    $("#saveMode").disabled = wanted() === active;
+    $("#saveMode").textContent = wanted()
+      ? "Activer l’autonomie"
+      : "Revenir au mode manuel";
+  };
+  $("#saveMode").onclick = async (e) => {
+    e.currentTarget.disabled = true;
+    try {
+      await changeAutonomy(wanted());
+      settings("permissions");
+      notice("Autorisations enregistrées.");
+    } catch (error) {
+      notice(error);
+      if ($("#saveMode")) $("#saveMode").disabled = false;
+    }
+  };
+  $("#wizard").onclick = () => configureStudio(false).catch(notice);
+}
 function settings(tab = "agents") {
   if (page !== "settings") go("settings");
   $("#other").innerHTML = `<div class="prefs"><aside><h3>Paramètres</h3>
   ${[
     ["agents", "Prompt", "Agents et terminal"],
     ["studio", "PanelsTopLeft", "Roblox Studio"],
+    ["permissions", "Sparkles", "Autorisations IA"],
     ["keys", "Settings2", "Raccourcis"],
     ["updates", "RefreshCw", "Mises à jour"],
   ]
@@ -1198,6 +1321,7 @@ function settings(tab = "agents") {
   <button data-do="return">← Retour</button></aside><div class="options"></div></div>`;
   const out = $(".options");
   if (tab === "updates") return updater.page(out);
+  if (tab === "permissions") return permissions(out);
   if (tab === "studio") {
     out.innerHTML = `<h1>Roblox Studio</h1><p>Le plugin VibeForge suffit pour inspecter et construire ta scène. Le serveur MCP de Studio ajoute les tests de jeu et les captures.</p><div class="checks"><div>Installation <span>${installation.installed ? "Détectée" : "Non détectée"}</span></div><div>Studio MCP<span>${esc(mcpNote || (installation.mcp ? "Présent" : "Facultatif · non détecté"))}</span></div><div>Plugin VibeForge<span id="settingsPlugin">${esc(pluginState())}</span></div></div><label class="control autoUpdates"><input type="checkbox" id="autoStudio" ${automatic() ? "checked" : ""}> Connexion automatique à Studio</label><p>Dans Studio, ouvre Assistant → … → Manage MCP Servers, puis active « Enable Studio as MCP server ».</p><div class="line"><button class="secondary" data-do="repair">${icon("Layers", 14)} Installer ou vérifier le plugin</button></div><div class="line"><button class="secondary" data-do="setup">${icon("RefreshCw", 14)} Diagnostic complet</button><button class="primary" data-page="game">Gérer la connexion</button><button data-do="account">Compte Roblox</button></div>`;
     $(".options #autoStudio")
@@ -1234,7 +1358,10 @@ function settings(tab = "agents") {
     const checkbox = $("#autoStudio");
     checkbox.onchange = async () => {
       const wanted = checkbox.checked;
-      if (await setServer(wanted, checkbox)) save("autoStudio", wanted);
+      if (await setServer(wanted, checkbox)) {
+        save("autoStudio", wanted);
+        if (wanted && !pluginOK) await verifyPlugin();
+      }
       checkbox.checked = automatic();
     };
     return;
@@ -1465,6 +1592,7 @@ function updateStatus() {
         : studioOpen
           ? "Studio détecté"
           : "Roblox Studio";
+  $("#autoBadge").hidden = !(running && connected.autonomous);
   const sync = $(".sync");
   $(".sync span").textContent = label;
   sync.classList.toggle("online", !!live);
@@ -1740,6 +1868,13 @@ document.addEventListener("click", async (e) => {
       case "find":
         search();
         break;
+      case "manual":
+        await changeAutonomy(false);
+        if (page === "settings") settings("permissions");
+        notice(
+          "Autonomie désactivée. Les prochaines demandes seront à valider.",
+        );
+        break;
       case "settings":
         modal.close();
         settings();
@@ -1789,7 +1924,8 @@ document.addEventListener("click", async (e) => {
   }
 });
 document.addEventListener("keydown", (e) => {
-  if (page === "setup" || approval.open || pairing || modal.open) return;
+  if (configuring || page === "setup" || approval.open || pairing || modal.open)
+    return;
   if (e.ctrlKey && e.key.toLowerCase() === "k" && !e.target.closest(".term")) {
     e.preventDefault();
     search();
@@ -1847,9 +1983,21 @@ async function boot() {
       return;
     }
     updater.start(env.version).catch(notice);
-    if (automatic()) await setServer(true);
     await go("home");
-    await Promise.all([detect(), verifyPlugin(), poll()]);
+    if (saved("onboarding16") !== true) {
+      try {
+        await configureStudio(true);
+      } catch (error) {
+        notice(error);
+      }
+    } else {
+      if (automatic()) await setServer(true);
+      await Promise.all([
+        detect(),
+        automatic() ? verifyPlugin() : Promise.resolve(),
+        poll(),
+      ]);
+    }
     void wakeTerminal();
     timer = setInterval(() => {
       vault.tick().catch(notice);
@@ -1867,6 +2015,7 @@ async function boot() {
   }
 }
 window.addEventListener("focus", () => {
+  if (configuring) return;
   if (!checking) poll().catch(notice);
   if (!diagnosing) detect().catch(notice);
 });

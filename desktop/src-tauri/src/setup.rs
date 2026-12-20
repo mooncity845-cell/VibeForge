@@ -362,8 +362,13 @@ struct Terminal {
     count: usize,
     since: std::time::Instant,
 }
+static TERMINAL_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub fn terminal_generation() -> u64 {
+    TERMINAL_GENERATION.load(std::sync::atomic::Ordering::Acquire)
+}
 impl Drop for Terminal {
     fn drop(&mut self) {
+        TERMINAL_GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

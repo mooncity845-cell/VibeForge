@@ -1,4 +1,4 @@
-# VibeForge 2 · alpha 15 pour Windows x64
+# VibeForge 2 · alpha 16 pour Windows x64
 
 VibeForge rassemble des terminaux interactifs, sept générateurs paramétriques et une liaison facultative avec Roblox Studio. L’application utilise Tauri et le composant WebView2 de Windows. Elle n’embarque ni Chromium, ni les assistants, ni leurs modèles.
 
@@ -12,11 +12,20 @@ Quand **Mise à jour prête** apparaît, enregistre ton travail, ferme les sessi
 
 Chaque compilation réussie de la branche `v2` reçoit un numéro unique dans GitHub Actions. Les tests précèdent la signature Sigstore du descriptif de version, qui lie la version, le commit et l’empreinte SHA-256 de l’installateur. L’application exige l’identité du workflow `v2.yml` sur `refs/heads/v2` et le fournisseur GitHub Actions. Elle vérifie la signature, le journal de transparence et le fichier téléchargé. Un test Windows rejette les modifications du descriptif et de l’installateur avant la publication dans GitHub Releases. Le flux ne nécessite aucune clé privée permanente dans le dépôt. Réserve les droits d’écriture sur `v2` aux personnes autorisées à diffuser des mises à jour. La signature Sigstore est indépendante de la signature Windows.
 
+## Alpha 16 · Première configuration
+
+L’assistant apparaît une fois après installation ou mise à jour. Sélectionne la connexion avec plugin et terminal, le terminal seul ou le travail hors connexion, puis ton agent par défaut et les autorisations. Pour reprendre ces étapes, ouvre **Paramètres → Autorisations IA → Refaire la configuration**.
+
+- **Je valide chaque demande** est le choix initial. Les confirmations existantes sont conservées.
+- **L’IA travaille en autonomie** autorise tous les agents connectés à VibeForge à lire les journaux de la scène et à enchaîner les modifications locales dès que tu autorises l’écriture dans le plugin. Cela inclut les scripts et le suivi de code si tu l’as activé. N’active cette option qu’avec des agents et des projets de confiance.
+- Pour les outils du terminal officiel, tu peux autoriser une fenêtre de Studio pour la session. Cette autorisation couvre les tests, les entrées simulées, la lecture des scripts, les captures et les insertions. Elle ne s’étend pas aux autres fenêtres. Le choix du mode est mémorisé, cette autorisation temporaire expire à la fermeture de la connexion.
+- **IA auto · Arrêter** repasse en mode manuel pour les prochaines demandes sans annuler une action déjà lancée. Les accès au compte Roblox, les envois et les générations susceptibles de consommer un quota restent soumis à confirmation. Les permissions propres aux CLI restent indépendantes.
+
 ## Alpha 15 · Accueil et connexion Studio
 
 L’accueil affiche les projets récents et ouvre des dossiers vides. Le bouton de pause du paysage mémorise ton choix. L’application respecte la réduction des animations de Windows.
 
-En ouvrant Studio, VibeForge peut lancer son serveur MCP officiel en arrière-plan, sans fenêtre de terminal supplémentaire. La session locale réutilise le même processus pour les demandes successives. La pause ou la fermeture de VibeForge coupe la liaison. **Terminal actif** indique que le serveur a annoncé ses outils. Seule la réponse de Studio permet d’identifier la scène. Les commandes de l’agent restent soumises à confirmation.
+En ouvrant Studio, VibeForge peut lancer son serveur MCP officiel en arrière-plan, sans fenêtre de terminal supplémentaire. La session locale réutilise le même processus pour les demandes successives. La pause ou la fermeture de VibeForge coupe la liaison. **Terminal actif** indique que le serveur a annoncé ses outils. Seule la réponse de Studio permet d’identifier la scène. En mode manuel, les commandes de l’agent restent soumises à confirmation.
 
 Le plugin VibeForge reste actif par défaut pour la sélection, la création de pièces, l’insertion des animations, interfaces et effets et le suivi du code. Pour utiliser uniquement le serveur officiel, active-le dans Studio, puis décoche **Paramètres → Roblox Studio → Utiliser aussi le plugin VibeForge**. Confirme et redémarre Studio. Tu peux réactiver le plugin au même endroit. En l’absence du serveur officiel, laisse le plugin actif.
 

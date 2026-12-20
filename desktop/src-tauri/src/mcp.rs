@@ -18,7 +18,7 @@ pub fn insert_data(root: &str, id: &str) -> Result<(&'static str, Value)> {
     };
     Ok((name, data.payload))
 }
-const BUILD_GUIDE: &str = "Local forge_* generators and list_assets work independently. When studio_status.connected is true, use scene_context and inspect_scene even with no selection, then search_scene and inspect_objects as needed. For approved builds use create_parts, insert_asset for UI/animation/VFX and audit_scene. Respect writes and each confirmation. GLB/WAV files need separate import.";
+const BUILD_GUIDE: &str = "Local forge_* generators and list_assets work independently. When studio_status.connected is true, use scene_context and inspect_scene even with no selection, then search_scene and inspect_objects as needed. For approved builds use create_parts, insert_asset for UI/animation/VFX and audit_scene. Check writes and autonomous. The app handles approvals. Never override a refusal. GLB/WAV files need separate import.";
 const WITHOUT_NATIVE: &str = "Only the official Studio tools are unavailable. Continue the requested work using VibeForge. Skip native Toolbox, automatic playtest and screenshots. Report what remains untested.";
 
 fn capabilities(mut status: Value, detected: bool) -> Value {
