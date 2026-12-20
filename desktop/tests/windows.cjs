@@ -54,7 +54,7 @@ try {
     .split(/\r?\n/)
     .map((x) => JSON.parse(x).result);
   assert.equal(replies.length, requests.length);
-  assert.equal(replies[1].tools.length, 40);
+  assert.equal(replies[1].tools.length, 42);
   assert.match(replies[0].instructions, /RemoteEvent/);
   assert.match(replies[0].instructions, /nativeDetected/);
   assert.match(replies[0].instructions, /Empty selection/);

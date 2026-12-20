@@ -1,7 +1,7 @@
 [
   {
     "name": "studio_status",
-    "description": "Start here. connected and writes refer to the VibeForge plugin. nativeDetected only indicates an optional Studio helper. If missing, continue with inspect_scene, forge_* and approved create_parts.",
+    "description": "Check live plugin, session, writes, protocol and studioAll. When studioAll is true use the available Studio actions without requesting another confirmation. nativeDetected indicates an optional helper. Continue through the plugin if missing.",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -95,7 +95,7 @@
   },
   {
     "name": "edit_selection",
-    "description": "Propose precise changes to existing explicitly pinned, anchored, unlocked, unattached parts in edit mode. Use session, focus and IDs from fresh scene_context. Each change needs an id and one or more of offset (world studs, up to 512), size (absolute studs), yaw (local degrees), color (#RRGGBB). VibeForge previews the actual change and requires confirmation. Never retry a refusal.",
+    "description": "Adjust 1–24 anchored, unlocked, unattached parts in one undo action. Use fresh session, focus and IDs. Protocol 5+ with studioAll can edit unpinned objects directly. If anything is pinned, stay inside that selection. Otherwise pinning is required in manual and custom modes. Verify updated IDs. Never retry a refusal.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -299,7 +299,7 @@
   },
   {
     "name": "create_parts",
-    "description": "Create a grouped custom 3D model from up to 200 native Roblox parts; positions are world coordinates.",
+    "description": "Build anchored parts grouped in one model. Protocol 5+ returns the model ID, first 24 part IDs and audit. Optional origin and yaw place a local assembly. Reuse a unique key only when retrying the same build to avoid duplicates.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -308,7 +308,7 @@
         },
         "parts": {
           "type": "array",
-          "maxItems": 200,
+          "maxItems": 400,
           "items": {
             "type": "object",
             "properties": {
@@ -326,7 +326,9 @@
               "size": {
                 "type": "array",
                 "items": {
-                  "type": "number"
+                  "type": "number",
+                  "minimum": 0.035,
+                  "maximum": 500
                 },
                 "minItems": 3,
                 "maxItems": 3
@@ -370,7 +372,30 @@
               "size"
             ],
             "additionalProperties": false
-          }
+          },
+          "minItems": 1
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]{1,96}$",
+          "description": "Protocol 5+. Unique in this scene. Existing key returns created=false without changing it."
+        },
+        "origin": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000
+          },
+          "description": "Protocol 5+. [x,y,z] world origin in studs. Parts become local offsets."
+        },
+        "yaw": {
+          "type": "number",
+          "minimum": -360,
+          "maximum": 360,
+          "description": "Protocol 5+. Group rotation in degrees around Y."
         }
       },
       "required": [
@@ -563,7 +588,7 @@
   },
   {
     "name": "create_script",
-    "description": "Create a disabled server Script or LocalScript in the Forge folder; no execution. Review and enable manually.",
+    "description": "Create a disabled draft only. For a working script, write a local Luau project file and use apply_script instead.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2306,7 +2331,7 @@
   },
   {
     "name": "studio_native",
-    "description": "Optional official Studio tools only. Not required for forge_*, inspect_scene or create_parts. If discover returns available=false or no tools, skip native calls and continue building through the VibeForge plugin. Otherwise call list_roblox_studios if listed. Pass studio_id inside arguments for all other tools. Requires consent before each call. Generators may consume provider quota.",
+    "description": "Optional official Studio tools only. Not required for forge_*, inspect_scene or create_parts. If discover returns available=false or no tools, skip native calls and continue building through the VibeForge plugin. Otherwise call list_roblox_studios if listed. Pass studio_id inside arguments for all other tools. VibeForge applies the configured permissions. Generators require approval and may consume provider quota.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -2478,7 +2503,7 @@
   },
   {
     "name": "studio_playtest",
-    "description": "Run a confirmed scenario in the selected edit or play session. Use studio_native discover first and start/stop play separately. Provide studio_id and steps or replay=true alone. Every run appends a console check. Supply camera={} for a final screenshot. Use live native schemas in arguments, console and camera. At least one successful expect on a read is needed. Inspect images, fix, replay at most twice. Stop on denial.",
+    "description": "Run a scenario under the current Studio permissions in the selected edit or play session. Use studio_native discover first and start/stop play separately. Provide studio_id and steps or replay=true alone. Every run appends a console check. Supply camera={} for a final screenshot. Use live native schemas in arguments, console and camera. At least one successful expect on a read is needed. Inspect images, fix, replay at most twice. Stop on denial.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2656,7 +2681,7 @@
   },
   {
     "name": "link_assets",
-    "description": "Pin one Studio target and read scene_context. With explicit approval: poster uses a local forge_2d id on a wall, door combines an anchored leaf, hinge and uploaded audio, npc uses a published animation on a rig. Door and npc install a fixed server script.",
+    "description": "Use fresh session and focus. One pinned target, or targetId with protocol 5+ and studioAll. Poster needs a local forge_2d id. Door uses anchored leaf and authorized sound assetId. NPC uses a published animation assetId. Door and NPC install a server script.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -2702,6 +2727,10 @@
           "type": "number",
           "minimum": 0.1,
           "maximum": 8
+        },
+        "targetId": {
+          "type": "string",
+          "description": "Session object ID returned by Studio. Requires studioAll and protocol 5+."
         }
       },
       "required": [
@@ -2796,6 +2825,75 @@
     },
     "annotations": {
       "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "survey_scene",
+    "description": "Protocol 5+. First spatial read in one round trip. Camera, selection, session, focus, nearby parts with IDs, rotations and a square grid of ray hits, normals and materials. Probe from 8 studs above center. Defaults to camera aim. Check misses, roofs and partial results.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "center": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000
+          },
+          "description": "World [x,y,z] studs"
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 512,
+          "description": "Horizontal half extent in studs, default 24"
+        },
+        "grid": {
+          "type": "integer",
+          "enum": [
+            1,
+            3,
+            5
+          ],
+          "description": "Samples per axis, default 3"
+        }
+      },
+      "required": []
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "apply_script",
+    "description": "Compile a local project .lua/.luau file then sync that exact revision into the connected Studio place. Use *.server.luau for server, *.client.luau for player, other files for modules. Reuses Live Sync conflict protection without needing a watcher. Verify gameplay separately.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Relative path with forward slashes, e.g. src/Doors.server.luau"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "session"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
       "destructiveHint": false,
       "openWorldHint": false
     }

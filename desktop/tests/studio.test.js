@@ -121,7 +121,7 @@ test("Studio uses localhost for both the bridge and the profile handshake", () =
   assert.ok(read("Sync.rbxmx").includes(plugin));
 });
 
-test("Auto-link waits for the app, retries safely, resets writes and respects pause", () =>
+test("Automatic editing follows Edit mode, reconnects and respects pause", () =>
   simulate(`
     local active,allowWrites,studioId,generation=false,false,"",0
     local pinned={}
@@ -137,11 +137,13 @@ test("Auto-link waits for the app, retries safely, resets writes and respects pa
     local function signal()
         return {Connect=function(self,f)self.callback=f end}
     end
-    local connectButton,writeButton={MouseButton1Click=signal()},{MouseButton1Click=signal()}
+    local connectButton={MouseButton1Click=signal()}
     local button,plugin={Click=signal()},{Unloading=signal()}
     local RunService={IsEdit=function()return true end}
     local game={Name="Map",PlaceId=777}
     local panel={}
+    local editing=true
+    RunService.IsEdit=function() return editing end
     local function updateStatus(text)status=text end
     local function captureOutput()logs=true end
     local function clearOutput()logs=false end
@@ -160,7 +162,7 @@ test("Auto-link waits for the app, retries safely, resets writes and respects pa
             if opts.Url:find("/ready") then
                 return {Success=true,Body=mode=="wrong" and "no" or "__VF_PROBE_REPLY__"}
             end
-            local r=if mode=="waiting" then {waiting=true,multiple=true} else {session=mode,liveSync="off"}
+            local r=if mode=="waiting" then {waiting=true,multiple=true} else {session=mode,liveSync="off",studioAll=mode=="full"}
             return {Success=true,Body={proof="__VF_SERVER__",result=r}}
         end,
     }
@@ -179,15 +181,19 @@ test("Auto-link waits for the app, retries safely, resets writes and respects pa
     mode="waiting"; step()
     assert(not logs and studioId=="")
     mode="first";step()
-    assert(studioId=="first" and logs and not allowWrites and panel.liveSync=="off")
-    writeButton.MouseButton1Click.callback()
-    assert(allowWrites)
+    assert(studioId=="first" and logs and allowWrites and panel.liveSync=="off" and not panel.studioAll)
+    assert(calls[#calls].Body.protocol==5 and calls[#calls].Body.writes==true)
+    mode="full";step()
+    assert(panel.studioAll and allowWrites)
+    editing=false;step()
+    assert(not allowWrites and not calls[#calls].Body.writes)
+    editing=true
     mode="second";step()
-    assert(studioId=="second" and not allowWrites)
+    assert(studioId=="second" and allowWrites and not panel.studioAll)
     mode="offline";step()
     assert(not logs and not allowWrites and studioId=="")
     mode="new";step()
-    assert(studioId=="new" and not allowWrites)
+    assert(studioId=="new" and allowWrites)
     connectButton.MouseButton1Click.callback()
     assert(not active and not logs and calls[#calls].Url:find("/leave"))
     step()
@@ -227,7 +233,7 @@ test("pinned targets keep their identities, gate edits and recheck the full batc
     local items={a,b}
     local selection={Get=function() return items end}
     local click
-    local panel={pin={MouseButton1Click={Connect=function(_,f) click=f end}},activity=function() end,targets=function() end}
+    local panel={frame={MouseButton1Click={Connect=function() end}},pin={MouseButton1Click={Connect=function(_,f) click=f end}},activity=function() end,targets=function() end}
     ${plugin.slice(plugin.indexOf("local function vec("), plugin.indexOf("local function color("))}
     ${plugin.slice(plugin.indexOf("local function shortPath("), plugin.indexOf("local function audit("))}
     ${plugin.slice(plugin.indexOf("-- Session-local handles"), plugin.indexOf("local handlers={}"))}
@@ -257,6 +263,13 @@ test("pinned targets keep their identities, gate edits and recheck the full batc
     local expired=prepare(request)
     click()
     assert(not pcall(applyPlan,expired) and not context().pinned)
+    request.focus=context().focus
+    request._direct=true
+    assert(not pcall(prepare,request))
+    panel.studioAll=true
+    assert(#applyPlan(prepare(request)).updated==2)
+    panel.studioAll=false
+    request._direct=nil
     items={a,b}
     click()
     assert(not pcall(prepare,request))
@@ -266,7 +279,7 @@ test("pinned targets keep their identities, gate edits and recheck the full batc
 
 test("Imported source identities survive repeats and reject conflicting placement", () =>
   simulate(`
-    ${plugin.slice(plugin.indexOf("local function numericId"),plugin.indexOf("handlers.place_import="))}
+    ${plugin.slice(plugin.indexOf("local function numericId"), plugin.indexOf("handlers.place_import="))}
     assert(not pcall(numericId,"01abc"))
     local a={folder="Miami",sourceId="file",kind="model",assetId="42"}
     local info={VibeForgeImport="file",VFKind="model",VFAsset="42",VFPosition="point",VFScale=1}
@@ -277,8 +290,51 @@ test("Imported source identities survive repeats and reject conflicting placemen
     a.sourceId="second"
     assert(not existingImport(root,a,"point",1))
   `));
-test("All fixed server scripts in the plugin compile",async()=>{
-  const snippets=[...plugin.matchAll(/behavior\.Source=\[=\[([\s\S]*?)\]=\]/g)];
-  assert.ok(snippets.length>=2);
-  for(const [,source] of snippets) await compile(source,"VibeForge server binding");
+test("All fixed server scripts in the plugin compile", async () => {
+  const snippets = [
+    ...plugin.matchAll(/behavior\.Source=\[=\[([\s\S]*?)\]=\]/g),
+  ];
+  assert.ok(snippets.length >= 2);
+  for (const [, source] of snippets)
+    await compile(source, "VibeForge server binding");
 });
+
+test("Spatial survey returns measured surfaces, ray misses and bounded geometry", () =>
+  simulate(`
+  local Vector3={}
+  local mt={__add=function(a,b) return Vector3.new(a.X+b.X,a.Y+b.Y,a.Z+b.Z) end}
+  Vector3.new=function(x,y,z) return setmetatable({X=x,Y=y,Z=z},mt) end
+  local RaycastParams,OverlapParams={new=function()return {}end},{new=function()return {}end}
+  local CFrame={new=function(p)return p end}
+  local function vec(t)return Vector3.new(t[1],t[2],t[3])end
+  local function xyz(p)return {p.X,p.Y,p.Z} end
+  local function context() return {session="s"} end
+  local function allowed() return true end
+  local function ref()return "s/1" end
+  local function shortPath()return "Workspace.Baseplate" end
+  local function describe()return {id="s/1"} end
+  local calls=0
+  local workspace={Raycast=function(_,at,delta,params)
+      assert(at.Y==18 and delta.Y==-520 and params.RespectCanCollide)
+      calls+=1
+      if calls==1 then return nil end
+      return {Position=Vector3.new(at.X,2,at.Z),Normal=Vector3.new(0,1,0),Material={Name="Rock"},Instance={}}
+    end,GetPartBoundsInBox=function() return {{Orientation=Vector3.new(0,45,0),Locked=false}} end}
+  ${plugin.slice(plugin.indexOf("local function survey(a)"), plugin.indexOf("local function inspect(a)"))}
+  local report=survey({center={0,10,0},radius=10,grid=3})
+  assert(#report.samples==9 and report.samples[1].miss)
+  assert(report.samples[5].position[2]==2 and report.samples[5].material=="Rock")
+  assert(report.nearby[1].rotation[2]==45 and report.session=="s")
+  assert(not pcall(survey,{grid=100}))
+`));
+test("A repeated build key returns the existing model without a new instance", () =>
+  simulate(`
+  local handlers={}
+  local function ref()return "s/9" end
+  local previous={Name="Tower",IsA=function()return true end,GetAttribute=function()return "same" end,GetFullName=function()return "Workspace.Tower" end}
+  local function getRoot()return {GetChildren=function()return {previous}end} end
+  ${plugin.slice(plugin.indexOf("handlers.create_parts=function"), plugin.indexOf("handlers.create_animation=function"))}
+  local r=handlers.create_parts({key="same",parts={{}}})
+  assert(r.id=="s/9" and r.status=="existing" and r.created==false)
+  assert(not pcall(handlers.create_parts,{key="bad key",parts={{}}}))
+`));

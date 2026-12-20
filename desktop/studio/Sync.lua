@@ -69,7 +69,7 @@ do
     local caption=text(target,13,10,-26,15,"CIBLE DE L’IA",11,accent,true)
     local focus=text(target,13,30,-26,24,"Aucune sélection",14,ink,true)
     panel.pin=action(target,11,61,-22,33,"Épingler la sélection")
-    panel.write=action(surface,15,287,-30,37,"Autoriser les modifications")
+    panel.frame=action(surface,15,287,-30,37,"Cadrer la sélection")
     local history=text(surface,17,333,-34,20,"Aucune activité",12,muted,false)
     block(surface,16,365,-32,1,line,0)
     panel.pause=action(surface,12,375,107,32,"Pause")
@@ -107,15 +107,15 @@ do
         badge.TextColor3=tone
         chip.BackgroundColor3=live and rgb(27,53,46) or card
         name.Text=game.Name
-        panel.write.Active=live
-        panel.write.AutoButtonColor=live
-        panel.write.TextColor3=live and ink or muted
-        panel.write.BackgroundColor3=live and allowWrites and rgb(36,67,58) or card
-        panel.write.Text=allowWrites and "Revenir en lecture seule" or "Autoriser les modifications"
+        panel.frame.Active=live
+        panel.frame.AutoButtonColor=live
+        panel.frame.TextColor3=live and ink or muted
+        panel.frame.BackgroundColor3=live and rgb(44,40,74) or card
         panel.pause.Text=active and "Mettre en pause" or "Reprendre"
         if not linking then
             local sync=allowWrites and (panel.liveSync=="synced" and "actif" or panel.liveSync=="watching" and "en attente") or "désactivé"
-            hint.Text=live and ((allowWrites and "Modifications autorisées" or "Lecture seule").." • Live Sync "..sync.."\nRéglages dans VibeForge → Versions.") or message
+            local mode=panel.studioAll and "IA autorisée à tout faire" or panel.autonomous and "Autorisations personnalisées" or "Validation manuelle"
+            hint.Text=live and (mode.."\n"..(allowWrites and "Édition active" or "Test en cours").." • Live Sync "..sync) or message
         end
         if widget.Enabled then panel.targets() end
     end
@@ -129,7 +129,7 @@ do
     widget:GetPropertyChangedSignal("Enabled"):Connect(function() button:SetActive(widget.Enabled) if widget.Enabled then panel.targets() end end)
     button:SetActive(widget.Enabled)
 end
-local connectButton,writeButton,profileButton,statusLabel=panel.pause,panel.write,panel.profile,panel.message
+local connectButton,profileButton,statusLabel=panel.pause,panel.profile,panel.message
 local function updateStatus(text) panel.render(text) end
 profileButton.MouseButton1Click:Connect(function()
     if linking then return end
@@ -417,6 +417,30 @@ panel.pin.MouseButton1Click:Connect(function()
     panel.targets()
     panel.activity("Cible disponible pour ton agent")
 end)
+panel.frame.MouseButton1Click:Connect(function()
+    if studioId=="" or not RunService:IsEdit() then return end
+    local camera=workspace.CurrentCamera
+    local items=#pinned>0 and pinned or selection:Get()
+    if not camera or #items==0 or #items>24 then panel.activity("Choisis 1 à 24 pièces ou modèles",true) return end
+    local lo,hi
+    for _,obj in ipairs(items) do
+        if not alive(obj) then continue end
+        local cf,size
+        if obj:IsA("BasePart") then cf,size=obj.CFrame,obj.Size
+        elseif obj:IsA("Model") then cf,size=obj:GetBoundingBox() end
+        if cf then
+            local r=Vector3.one*size.Magnitude*0.5
+            local x,y=cf.Position-r,cf.Position+r
+            lo=lo and lo:Min(x) or x
+            hi=hi and hi:Max(y) or y
+        end
+    end
+    if not lo then panel.activity("Choisis une pièce ou un modèle",true) return end
+    local center=(lo+hi)*0.5
+    local distance=math.max(4,(hi-lo).Magnitude*0.6/math.sin(math.rad(camera.FieldOfView/2)))
+    camera.CFrame=CFrame.lookAt(center-camera.CFrame.LookVector*distance,center,camera.CFrame.UpVector)
+    camera.Focus=CFrame.new(center)
+end)
 local function context()
     local items=#pinned>0 and pinned or selection:Get()
     local r={session=studioId,placeId=game.PlaceId,mode=RunService:IsEdit() and "edit" or "play",units="studs",
@@ -457,6 +481,61 @@ local function search(a)
     end
     return results
 end
+-- One bounded spatial read for layout planning. Nothing is selected or moved.
+local function survey(a)
+    local result=context()
+    local radius=a.radius or 24
+    local samples=a.grid or 3
+    assert(type(radius)=="number" and radius>=1 and radius<=512,"Rayon de 1 à 512 studs")
+    assert(samples==1 or samples==3 or samples==5,"Grille de 1, 3 ou 5 points par côté")
+    local params=RaycastParams.new()
+    params.RespectCanCollide=true
+    local function hit(ray)
+        local obj=ray.Instance
+        return {position=xyz(ray.Position),normal=xyz(ray.Normal),material=ray.Material.Name,
+            id=allowed(obj) and ref(obj) or nil,object=shortPath(obj)}
+    end
+    local center
+    if a.center then
+        assert(type(a.center)=="table" and #a.center==3,"Centre [x,y,z] en studs attendu")
+        center=vec(a.center)
+    else
+        local cam=workspace.CurrentCamera
+        assert(cam,"Indique le centre de la zone à examiner.")
+        local ray=workspace:Raycast(cam.CFrame.Position,cam.CFrame.LookVector*2048,params)
+        if ray then result.aim=hit(ray) end
+        center=ray and ray.Position or cam.CFrame.Position+cam.CFrame.LookVector*32
+    end
+    result.center=xyz(center)
+    result.radius=radius
+    result.samples={}
+    result.nearby={}
+    local spacing=samples==1 and 0 or 2*radius/(samples-1)
+    local half=(samples-1)/2
+    for z=-half,half do
+        for x=-half,half do
+            local at=center+Vector3.new(x*spacing,0,z*spacing)
+            local ray=workspace:Raycast(at+Vector3.new(0,8,0),Vector3.new(0,-520,0),params)
+            table.insert(result.samples,ray and hit(ray) or {miss=true,origin=xyz(at)})
+        end
+    end
+    local options=OverlapParams.new()
+    options.MaxParts=129
+    local parts=workspace:GetPartBoundsInBox(CFrame.new(center),Vector3.new(radius*2,math.min(128,radius*2),radius*2),options)
+    table.sort(parts,function(l,r) return (l.Position-center).Magnitude<(r.Position-center).Magnitude end)
+    for i,p in ipairs(parts) do
+        if i>24 then result.partial=true break end
+        if allowed(p) then
+            local row=describe(p,false)
+            row.rotation=xyz(p.Orientation)
+            row.locked=p.Locked
+            table.insert(result.nearby,row)
+        end
+    end
+    result.note="Studs. Rays start 8 studs above center. These are first solid surfaces, including roofs. Nearby bounds can overlap empty space."
+    return result
+end
+
 local function inspect(a)
     assert(type(a.ids)=="table" and #a.ids>=1 and #a.ids<=24,"1 à 24 identifiants attendus")
     local items={}
@@ -471,7 +550,8 @@ local function safePart(p)
     return true
 end
 local function prepare(a)
-    assert(allowWrites and RunService:IsEdit() and #pinned>0,"Épingle les pièces et autorise les modifications.")
+    local direct=a._direct==true and panel.studioAll==true and #pinned==0
+    assert(allowWrites and RunService:IsEdit() and (direct or #pinned>0),"Épingle les pièces ou utilise le mode complet dans VibeForge.")
     assert(a.focus==focusVersion and a.session==studioId,"Cible modifiée. Relis scene_context.")
     assert(type(a.changes)=="table" and #a.changes>=1 and #a.changes<=24,"Liste de modifications incorrecte")
     local staged={token=HttpService:GenerateGUID(false),version=focusVersion,time=os.clock(),items={}}
@@ -479,7 +559,7 @@ local function prepare(a)
     local seen={}
     for _,change in ipairs(a.changes) do
         local part=resolve(change.id)
-        assert(table.find(pinned,part) and not seen[part] and safePart(part),"Choisis des pièces épinglées, ancrées, non verrouillées et sans assemblage.")
+        assert((direct or table.find(pinned,part)) and not seen[part] and safePart(part),"Cible hors sélection, dupliquée, mobile, verrouillée ou assemblée.")
         seen[part]=true
         assert(change.offset or change.size or change.color or change.yaw,"Modification vide")
         for _,field in ipairs({"size","offset"}) do
@@ -524,16 +604,37 @@ end
 
 local handlers={}
 handlers.scene_context=context
+handlers.survey_scene=survey
 handlers.search_scene=search
 handlers.inspect_objects=inspect
 handlers.preview_selection=prepare
-handlers.edit_selection=applyPlan
+handlers.edit_selection=function(a)
+    if a._direct==true then
+        assert(panel.studioAll,"Mode complet désactivé")
+        return applyPlan(prepare(a))
+    end
+    return applyPlan(a)
+end
 handlers.inspect_scene=scene
 handlers.audit_scene=function() return audit(workspace:FindFirstChild("VibeForge")) end
 handlers.studio_output=output
 handlers.create_parts=function(a)
     if type(a.parts)~="table" or #a.parts<1 or #a.parts>400 then error("1 à 400 pièces attendues") end
+    if a.key then
+        assert(type(a.key)=="string" and #a.key<=96 and a.key:match("^[%w_%-%.]+$"),"Clé de modèle invalide")
+        for _,previous in ipairs(getRoot():GetChildren()) do
+            if previous:IsA("Model") and previous:GetAttribute("VibeForgeBuildKey")==a.key then
+                return {status="existing",created=false,model=previous.Name,id=ref(previous),path=previous:GetFullName(),
+                    note="Key already present. No changes applied. Inspect this model before editing."}
+            end
+        end
+    end
+    if a.origin then assert(type(a.origin)=="table" and #a.origin==3,"Origine [x,y,z] requise") end
+    local yaw=a.yaw or 0
+    assert(type(yaw)=="number" and math.abs(yaw)<=360,"Angle du modèle hors limites")
+    local origin=CFrame.new(vec(a.origin))*CFrame.Angles(0,math.rad(yaw),0)
     local model=Instance.new("Model")
+    if a.key then model:SetAttribute("VibeForgeBuildKey",a.key) end
     model.Name=tostring(a.name or "Modèle Forge"):sub(1,70)
     for _,p in ipairs(a.parts) do
         local size=vec(p.size)
@@ -541,7 +642,7 @@ handlers.create_parts=function(a)
         local part=Instance.new(p.shape=="Wedge" and "WedgePart" or "Part")
         part.Name=tostring(p.name or "Pièce"):sub(1,70)
         part.Size=size
-        part.CFrame=CFrame.new(vec(p.position))*angle(p.rotation)
+        part.CFrame=origin*CFrame.new(vec(p.position))*angle(p.rotation)
         part.Color=color(p.color)
         if p.material then
             local ok,mat=pcall(function() return Enum.Material[p.material] end)
@@ -558,7 +659,12 @@ handlers.create_parts=function(a)
     model.Parent=getRoot()
     game:GetService("Selection"):Set({model})
     local ok,report=pcall(audit,model)
-    return {model=model.Name,parts=#a.parts,path=model:GetFullName(),audit=ok and report or {partial=true,error="Audit indisponible"}}
+    local objects={}
+    for i,part in ipairs(model:GetChildren()) do
+        if i>24 then break end
+        table.insert(objects,{id=ref(part),index=i,name=part.Name,position=xyz(part.Position)})
+    end
+    return {status="created",created=true,id=ref(model),objects=objects,partial=#a.parts>#objects,model=model.Name,parts=#a.parts,path=model:GetFullName(),audit=ok and report or {partial=true,error="Audit indisponible"}}
 end
 handlers.create_animation=function(a)
     if type(a.frames)~="table" or #a.frames<1 or #a.frames>50 then error("Frames invalides") end
@@ -994,8 +1100,16 @@ handlers.place_import=function(a)
 end
 -- Fixed behaviours only. No project text is interpolated into Luau.
 handlers.link_assets=function(a)
-    assert(a.session==studioId and a.focus==focusVersion and #pinned==1 and allowed(pinned[1]),"Épingle une cible et relis scene_context")
-    local target=pinned[1]
+    assert(a.session==studioId and a.focus==focusVersion,"Cible modifiée. Relis scene_context.")
+    local target=#pinned==1 and pinned[1] or nil
+    if a.targetId then
+        assert(a._direct==true and panel.studioAll,"Mode complet requis pour un identifiant direct.")
+        local named=resolve(a.targetId)
+        assert(#pinned==0 or target==named,"Une autre cible est épinglée.")
+        target=named
+    end
+    assert(allowed(target),"Épingle une cible et relis scene_context")
+    assert(not target:IsA("BasePart") or not target.Locked,"Pièce verrouillée")
     if a.kind=="poster" then
         assert(target:IsA("BasePart") and not target:FindFirstChild("VFPoster"),"Choisis un mur sans affiche")
         local face=Enum.NormalId[a.face or "Front"]
@@ -1086,10 +1200,10 @@ end
 local function perform(job)
     local handler=handlers[job.action]
     if not handler then error("Action inconnue") end
-    if job.action=="studio_quality" or job.action=="inspect_scene" or job.action=="audit_scene" or job.action=="studio_output"
+    if job.action=="survey_scene" or job.action=="studio_quality" or job.action=="inspect_scene" or job.action=="audit_scene" or job.action=="studio_output"
         or job.action=="scene_context" or job.action=="search_scene" or job.action=="inspect_objects"
         or job.action=="preview_selection" then return handler(job.args) end
-    if not allowWrites then error("Modifications désactivées") end
+    if not allowWrites then error("Reviens en mode édition") end
     if RunService:IsRunning() then error("Arrête le test Play avant toute modification") end
     local recording=ChangeHistoryService:TryBeginRecording("VibeForge_"..job.id,"VibeForge : "..job.action)
     if not recording then error("Studio est occupé; impossible d’ouvrir un historique") end
@@ -1099,7 +1213,7 @@ local function perform(job)
     return result
 end
 local actions={
-    link_assets="Liaison",place_import="Placement",studio_quality="Qualité en scène",
+    survey_scene="Analyse du terrain",link_assets="Liaison",place_import="Placement",studio_quality="Qualité en scène",
     scene_context="Contexte de la scène",search_scene="Recherche d’objets",inspect_objects="Inspection 3D",
     preview_selection="Aperçu de la sélection",edit_selection="Correction de la sélection",
     inspect_scene="Lecture de la scène",audit_scene="Contrôle géométrique",studio_output="Lecture des erreurs",
@@ -1152,7 +1266,8 @@ local function resetLink()
     resetContext()
     studioId=""
     allowWrites=false
-    writeButton.Text="Autoriser les modifications"
+    panel.studioAll=false
+    panel.autonomous=false
 end
 local function disconnect()
     local previous=studioId
@@ -1169,7 +1284,8 @@ local function pollOnce(ticket,discovered)
         if not res.Success or res.Body~="__VF_PROBE_REPLY__" then error("Serveur non reconnu") end
         if not active or generation~=ticket then return end
     end
-    local reply=request("/poll",{window=windowId,protocol=4,pins=#pinned,id=studioId,studio=game.Name.." · "..tostring(game.PlaceId),writes=allowWrites})
+    local editing=RunService:IsEdit()
+    local reply=request("/poll",{window=windowId,protocol=5,pins=#pinned,id=studioId,studio=game.Name.." · "..tostring(game.PlaceId),writes=editing})
     if not active or generation~=ticket then return end
     if reply.waiting then
         if studioId~="" then resetLink() end
@@ -1182,8 +1298,11 @@ local function pollOnce(ticket,discovered)
         studioId=reply.session
         captureOutput()
     end
+    allowWrites=editing and RunService:IsEdit()
+    panel.studioAll=reply.studioAll==true
+    panel.autonomous=reply.autonomous==true
     panel.liveSync=reply.liveSync or "off"
-    updateStatus((allowWrites and "Connecté • modifications autorisées" or "Connecté • lecture seule").." • "..windowId:sub(1,6))
+    updateStatus((allowWrites and "Connecté • modifications autorisées" or "Connecté • test en cours").." • "..windowId:sub(1,6))
     local job=reply.job
     if job and job.id then
         -- AssetService can yield beyond one heartbeat. Keep polling while Studio loads the model.
@@ -1235,12 +1354,6 @@ connectButton.MouseButton1Click:Connect(function()
     else
         connect()
     end
-end)
-writeButton.MouseButton1Click:Connect(function()
-    if not active or studioId=="" then updateStatus("Attends la connexion à VibeForge.") return end
-    allowWrites=not allowWrites
-    if not allowWrites then plan=nil end
-    updateStatus("Connecté")
 end)
 plugin.Unloading:Connect(disconnect)
 if RunService:IsEdit() then connect() end

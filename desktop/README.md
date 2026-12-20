@@ -17,8 +17,8 @@ Chaque compilation réussie de la branche `v2` reçoit un numéro unique dans Gi
 L’assistant apparaît une fois après installation ou mise à jour. Sélectionne la connexion avec plugin et terminal, le terminal seul ou le travail hors connexion, puis ton agent par défaut et les autorisations. Pour reprendre ces étapes, ouvre **Paramètres → Autorisations IA → Refaire la configuration**.
 
 - **Je valide chaque demande** est le choix initial. Les confirmations existantes sont conservées.
-- **L’IA travaille en autonomie** autorise tous les agents connectés à VibeForge à lire les journaux de la scène et à enchaîner les modifications locales dès que tu autorises l’écriture dans le plugin. Cela inclut les scripts et le suivi de code si tu l’as activé. N’active cette option qu’avec des agents et des projets de confiance.
-- Pour les outils du terminal officiel, tu peux autoriser une fenêtre de Studio pour la session. Cette autorisation couvre les tests, les entrées simulées, la lecture des scripts, les captures et les insertions. Elle ne s’étend pas aux autres fenêtres. Le choix du mode est mémorisé, cette autorisation temporaire expire à la fermeture de la connexion.
+- **Je sélectionne les actions automatiques** permet de choisir des catégories. Pour les tests du terminal officiel, l’autorisation temporaire de la fenêtre reste limitée à la session.
+- **Paramètres → Autorisations IA → Paramètres avancés → IA autorisée à tout faire dans Studio** permet de choisir **Activer l’accès complet**. Ce mode est désactivé par défaut. Il autorise les actions locales prises en charge pour tous les agents et projets de ce PC, y compris les scripts actifs, les modifications directes, les insertions, la console et les captures. Réserve-le à des projets de confiance. La préférence reste active au redémarrage.
 - **IA auto · Arrêter** repasse en mode manuel pour les prochaines demandes sans annuler une action déjà lancée. Les accès au compte Roblox, les envois et les générations susceptibles de consommer un quota restent soumis à confirmation. Les permissions propres aux CLI restent indépendantes.
 
 ## Alpha 15 · Accueil et connexion Studio
@@ -33,7 +33,7 @@ Les sept générateurs restent accessibles aux agents. Les GLB embarquent les te
 
 ## Alpha 14 · Construire sans le serveur officiel
 
-Une sélection vide est normale quand tu commences un jeu. L’agent peut lire les objets avec `inspect_scene` puis `search_scene`, générer des fichiers avec les sept outils `forge_*` et proposer des pièces avec `create_parts`. Vérifie la scène et autorise les modifications dans le plugin, puis confirme chaque proposition.
+Une sélection vide est normale quand tu commences un jeu. L’agent peut lire les objets avec `inspect_scene` puis `search_scene`, générer des fichiers avec les sept outils `forge_*` et proposer des pièces avec `create_parts`. Le plugin se place automatiquement en édition. VibeForge applique le mode de validation choisi.
 
 `studio_status.connected` indique si le plugin communique avec VibeForge. `nativeDetected` signale la présence du programme MCP officiel sur le disque. Si la découverte ne trouve aucun outil, l’agent reçoit une liste vide, la raison et les opérations encore possibles. La Toolbox, les captures et les tests automatiques nécessitent les outils officiels correspondants. Les fichiers GLB et WAV restent à importer séparément.
 
@@ -55,7 +55,7 @@ Si le panneau reste en attente, regarde le code indiqué.
 
 Dans **Plugins → VibeForge**, vérifie le nom de ta scène et sélectionne de 1 à 24 objets dans Workspace. Clique sur **Épingler la sélection** pour garder les mêmes cibles pendant que tu navigues. L’agent peut lire la sélection et la caméra (`scene_context`), chercher par nom ou classe (`search_scene`, 6 000 objets parcourus et 50 résultats maximum) et inspecter plusieurs objets par identifiant de session (`inspect_objects`). Ces outils ne lisent pas le code des scripts.
 
-Pour déplacer, redimensionner, tourner sur l’axe Y local ou recolorer des pièces existantes, épingle les pièces individuellement et clique sur **Autoriser les modifications**. Exemple de demande à l’agent — « Remonte les deux pièces épinglées de 2 studs sans les dupliquer. » L’outil `edit_selection` accepte uniquement des pièces ancrées, déverrouillées et sans liaison rigide à une autre pièce. Les autres outils de création restent indépendants de la sélection.
+Pour déplacer, redimensionner, tourner sur l’axe Y local ou recolorer des pièces existantes, épingle les pièces individuellement. En accès complet, les agents peuvent aussi utiliser des identifiants de session vérifiés sans épinglage. Une sélection épinglée garde la priorité. Exemple de demande à l’agent — « Remonte les deux pièces épinglées de 2 studs sans les dupliquer. » L’outil `edit_selection` accepte uniquement des pièces ancrées, déverrouillées et sans liaison rigide à une autre pièce. Les autres outils de création restent indépendants de la sélection.
 
 VibeForge affiche les valeurs avant et après. Accepte ou refuse chaque demande dans l’application. Une pièce modifiée entre-temps, un changement de cible ou une reconnexion invalide l’aperçu. Tu peux annuler une correction dans l’historique de Studio.
 
@@ -102,7 +102,7 @@ La sauvegarde automatique est facultative et concerne le projet actif toutes les
 
 ## Code et Studio
 
-Après connexion du plugin et activation des modifications, ouvre **Versions → Suivre les fichiers**. Les scripts Lua et Luau existants et modifiés sont détectés, stabilisés et compilés localement sans être exécutés. Un accord est requis pour chaque fichier envoyé. Le suivi s’arrête en cas de refus, d’erreur ou de changement de scène. Relance-le après correction. La suppression d’un fichier local conserve sa copie Studio. Les modifications faites dans Studio ne reviennent pas sur disque. Un conflit bloque le remplacement. Maximum de 100 000 octets par script et 4 Mo de sources.
+Après connexion du plugin en édition, ouvre **Versions → Suivre les fichiers**. Les scripts Lua et Luau existants et modifiés sont détectés, stabilisés et compilés localement sans être exécutés. Un accord est requis pour chaque fichier envoyé. Le suivi s’arrête en cas de refus, d’erreur ou de changement de scène. Relance-le après correction. La suppression d’un fichier local conserve sa copie Studio. Les modifications faites dans Studio ne reviennent pas sur disque. Un conflit bloque le remplacement. Maximum de 100 000 octets par script et 4 Mo de sources.
 
 Les fichiers *.server.luau rejoignent ServerScriptService, *.client.luau rejoignent StarterPlayerScripts et les autres deviennent des ModuleScript dans ReplicatedStorage. Les suffixes .lua fonctionnent aussi. Chaque destination dispose de son dossier VibeForge. Les scripts synchronisés pourront s’exécuter pendant la prochaine partie. Relis le code avant confirmation et utilise une place de test. Garde toute logique confidentielle côté serveur. Les brouillons créés avec create_script restent désactivés.
 
@@ -134,7 +134,7 @@ L’accueil commence vide. L’ancien historique reste local, sans réimport aut
 
 Dans **Connexion**, sélectionne uniquement les accès voulus. Le jeton d’accès reste en mémoire dans le processus de bureau. Il faut se reconnecter à expiration ou après fermeture. **Déconnecter** oublie l’accès local. Pour révoquer le consentement chez Roblox, utilise les paramètres du compte Roblox. Arrête aussi le serveur pour couper l’accès à Studio.
 
-**Actions des agents** — Vérifie que la connexion locale est active. Chaque lecture Open Cloud, envoi de fichier et modification de la scène via VibeForge demande une confirmation distincte. Un refus, la touche Échap ou 90 secondes sans réponse annulent la demande. Les lectures locales de la scène restent possibles en lecture seule. Ces protections s’appliquent aux outils VibeForge. Elles ne contrôlent pas les actions indépendantes d’un CLI exécuté avec ses propres identifiants.
+**Actions des agents** — Vérifie que la connexion locale est active. Les lectures Open Cloud et les envois de fichiers vers le compte Roblox demandent une confirmation distincte. Les modifications locales suivent ton réglage. Un refus, la touche Échap ou 90 secondes sans réponse annulent la demande. En mode test, les modifications de la scène sont suspendues. Ces protections s’appliquent aux outils VibeForge. Elles ne contrôlent pas les actions indépendantes d’un CLI exécuté avec ses propres identifiants.
 
 - `roblox_read` consulte les métadonnées d’une expérience ou d’une création autorisée par son identifiant, ou vérifie une opération d’import. Indique `kind` parmi `universe`, `asset` et `operation`, puis `id` sous forme de chaîne.
 - `roblox_upload` crée un fichier sur le compte personnel connecté. Fournis un nom et un chemin relatif au projet, par exemple `models/garage.glb`. Cette version accepte les fichiers GLB, PNG, JPEG et WAV, jusqu’à 20 Mo. La demande affiche le destinataire et le chemin complet. Le fichier envoyé est celui lu avant confirmation. [Roblox traite ensuite l’import](https://create.roblox.com/docs/cloud/guides/usage-assets) et peut le refuser. Vérifie le statut de l’opération avant toute nouvelle tentative.
@@ -205,7 +205,7 @@ La détection de Studio indique seulement que son processus Windows est ouvert. 
 
 1. Au lancement, VibeForge installe ou actualise son plugin et démarre sa liaison locale. Ouvre une place en mode édition. Une installation ou un changement du plugin nécessite de relancer Studio s’il était déjà ouvert. Si Roblox le demande, autorise le plugin à communiquer avec `localhost`. Aucune clé à saisir, aucune publication nécessaire. [Aide Roblox sur les permissions HTTP des plugins](https://create.roblox.com/docs/fr-fr/cloud-services/http-service).
 2. Si plusieurs scènes attendent, clique sur l’indicateur de Studio en haut à droite et choisis la bonne fenêtre. Pour reconnaître deux scènes du même nom, ouvre **Plugins → VibeForge** et compare les six caractères. Une scène déjà connectée garde la priorité lors de l’ouverture d’une autre fenêtre. Les projets et agents ouverts partagent la scène sélectionnée.
-3. Chaque connexion démarre en lecture seule. Pour modifier la scène, ouvre **Plugins → VibeForge** et autorise les modifications. Relis et accepte chaque envoi dans VibeForge. Une perte de connexion ou un changement de scène réinitialise ces droits. La lecture seule dans Studio ne limite pas l’accès des CLI aux fichiers locaux.
+3. La scène est modifiable dès la connexion en mode édition. Le plugin suit les passages en mode test. Un changement de scène invalide les anciennes références. **Cadrer la sélection** recentre la caméra sur les objets choisis.
 4. Si VibeForge reste fermé, le plugin espace ses tentatives locales jusqu’à huit secondes. **Mettre en pause** dans le plugin suspend la recherche dans cette scène jusqu’à reprise ou réouverture. Dans l’application, **Mettre en pause** coupe le serveur et désactive la connexion automatique pour les prochains lancements. **Reprendre la connexion** la réactive. L’option se trouve aussi dans **Paramètres → Roblox Studio**.
 5. En cas de blocage, vérifie les permissions HTTP du plugin dans Studio puis reprends la connexion. Dans VibeForge, utilise **Paramètres → Roblox Studio → Installer ou vérifier le plugin** et relance Studio. Si le port est occupé, ferme l’autre instance de VibeForge. La liaison VibeForge est indépendante du MCP officiel de Studio et de l’association du compte Roblox.
 
@@ -224,3 +224,10 @@ npm run tauri -- dev
 ```
 
 Pour compiler après la fermeture de la fenêtre de développement, lance `npm run tauri -- build --bundles nsis -- --locked` puis `node tests/windows.cjs`. La CI contrôle le protocole MCP, les fichiers, le pseudo-terminal Windows et le démarrage de WebView2. Elle ne s’authentifie pas auprès des fournisseurs et ne lance pas Roblox Studio.
+
+
+## Plugin 5 · Construire et vérifier
+
+- `survey_scene` regroupe caméra, sélection, objets proches et surfaces mesurées sur une grille de 1, 9 ou 25 rayons. Un toit peut être le premier obstacle.
+- `create_parts` accepte une origine, une rotation autour de Y et une clé unique par modèle. Une nouvelle demande avec la même clé renvoie le modèle existant sans le modifier.
+- `apply_script` prend la session de `studio_status` et le chemin relatif du fichier Luau. VibeForge compile le fichier puis transmet la version vérifiée à Studio avec les contrôles de conflit de Live Sync. L’agent doit tester le comportement en jeu séparément.

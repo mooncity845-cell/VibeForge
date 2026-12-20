@@ -92,6 +92,24 @@ fn read(p: &Path, max: u64) -> Result<Vec<u8>> {
     }
     Ok(buf)
 }
+// Single-file deployment must not read unrelated project scripts.
+pub fn script_source(root:&str, relative:&str) -> Result<String> {
+    if relative.len()>512 || relative.matches('/').count()>18 || relative.contains('\\')
+        || !allowed(relative,true) || !(relative.ends_with(".lua") || relative.ends_with(".luau")) {
+        return Err("Indique un chemin relatif .lua ou .luau du projet.".into())
+    }
+    let base=project(root)?;
+    let mut file=base.clone();
+    for component in relative.split('/') {
+        file.push(component);
+        regular(&file)?;
+    }
+    let file=file.canonicalize().map_err(|e|e.to_string())?;
+    if !file.starts_with(&base) {return Err("Script hors du projet".into())}
+    let source=String::from_utf8(read(&file,100_000)?).map_err(|_|"UTF-8 requis")?;
+    if source.trim().is_empty(){return Err("Script vide".into())}
+    Ok(source)
+}
 fn walk(root: &Path, rel: &str, script: bool, out: &mut Vec<String>) -> Result<()> {
     if rel.matches('/').count() > 18 || out.len() > 4000 {
         return Err("Projet trop grand".into());

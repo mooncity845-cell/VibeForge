@@ -11,7 +11,9 @@ export function studioLabel(status, error) {
       sceneName(status) +
       (status.writes === true
         ? " · Modifications autorisées"
-        : " · Lecture seule")
+        : status.protocol >= 5
+          ? " · Test en cours"
+          : " · Relancer Studio")
     );
   if (error) return "Connexion indisponible";
   if (status.running === false) return "Connexion en pause";

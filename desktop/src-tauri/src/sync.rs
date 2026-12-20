@@ -206,7 +206,18 @@ fn native_window(details: &Value) -> Option<&str> {
         .then_some(id)
 }
 impl State {
+    // Only the desktop can set this mutually exclusive preference.
+    fn studio_all(&self) -> bool {
+        self.autonomous && !self.stopped && self.grants.len()==1 && self.grants[0]=="studio_all"
+    }
     fn selected_action(&self, d:&Value)->bool {
+        if self.studio_all() {
+            return match d["action"].as_str(){
+                Some("studio")=>true, // exact write whitelist is enforced by permitted and enqueue
+                Some("native")=>matches!(d["title"].as_str(),Some("studio_output"|"list_roblox_studios")) || native_window(d).is_some(),
+                _=>false,
+            }
+        }
         if d["title"]=="playtest" && !self.grants.iter().any(|g|g=="logs") { return false; }
         let group = match (d["action"].as_str(),d["title"].as_str()) {
             (Some("studio"),Some("create_parts"|"create_animation"|"create_vfx"|"create_ui"|"create_sound"|"create_road"|"create_building"))=>"build",
@@ -228,7 +239,7 @@ impl State {
                 Some(
                     "create_parts" | "create_animation" | "create_vfx" | "create_ui"
                     | "create_sound" | "create_script" | "sync_script" | "edit_selection"
-                    | "create_road" | "create_building",
+                    | "create_road" | "create_building" | "link_assets" | "place_import",
                 ),
             ) => self.connected() && self.writes && d["target"] == self.studio,
             (Some("native"), Some("studio_output")) => {
@@ -236,6 +247,10 @@ impl State {
             }
             (Some("native"), Some("list_roblox_studios")) => true,
             (Some("native"), _) => native_window(d).is_some_and(|id| {
+                if self.studio_all() {
+                    return self.project.is_some()
+                        && (!d["outputScene"].is_string() || (self.connected() && d["outputScene"]==self.studio));
+                }
                 self.trusted.as_ref().is_some_and(|(target, generation)| {
                     id == target
                         && *generation == crate::setup::terminal_generation()
@@ -266,7 +281,7 @@ impl State {
             .filter(|(_, w)| w.last.elapsed() < TIMEOUT)
             .map(|(id, w)| json!({"id":id,"name":w.name,"selected":id==&self.selected}))
             .collect::<Vec<_>>();
-        json!({"grants":self.grants,"trustedWindow":self.trusted.as_ref().filter(|(_,g)|*g==crate::setup::terminal_generation()).map(|(id,_)|id),
+        json!({"studioAll":self.studio_all(),"grants":self.grants,"trustedWindow":self.trusted.as_ref().filter(|(_,g)|*g==crate::setup::terminal_generation()).map(|(id,_)|id),
              "liveSync":if self.connected() && self.writes && !self.live.is_empty(){self.live.as_str()}else{"off"},
              "autonomous":self.autonomous,"autoCount":self.auto_count,"running":true,"connected":self.connected(),"writes":self.writes&&self.connected(),"studio":self.studio,"session":self.id,"windows":windows,"protocol":if self.connected(){self.protocol}else{0},"pinned":if self.connected(){self.pins}else{0}})
     }
@@ -375,12 +390,16 @@ impl State {
             self.selected = id.to_string();
             self.id = key();
             self.seen = Some(now);
-            data["writes"] = json!(false);
+            // From v5 the plugin explicitly reports Edit mode on every heartbeat.
+            // Legacy sessions still require their own per-window write switch.
+            if data["protocol"].as_u64().unwrap_or(0)<5 { data["writes"] = json!(false); }
         }
         data["id"] = json!(self.id);
         data["studio"] = json!(label);
         let mut reply = self.dispatch(data)?;
         reply["session"] = json!(self.id);
+        reply["studioAll"]=json!(self.studio_all());
+        reply["autonomous"]=json!(self.autonomous);
         reply["liveSync"] = if self.writes && !self.live.is_empty() {json!(self.live)} else {json!("off")};
         Ok(reply)
     }
@@ -433,7 +452,7 @@ impl State {
                     continue;
                 }
                 if !self.writes && !read_only(j.data["action"].as_str().unwrap_or("")) {
-                    let _ = j.reply.send(Err("Lecture seule".into()));
+                    let _ = j.reply.send(Err("Édition indisponible".into()));
                     continue;
                 }
                 let data = j.data.clone();
@@ -467,6 +486,7 @@ fn read_only(action: &str) -> bool {
         "inspect_scene"
             | "audit_scene"
             | "studio_quality"
+            | "survey_scene"
             | "studio_status"
             | "studio_output"
             | "scene_context"
@@ -557,7 +577,11 @@ fn output_target(state: &Mutex<State>, session: &Value) -> Result<(u64, String)>
     }
     Ok((st.epoch, st.studio.clone()))
 }
-fn confirmed(state: &Mutex<State>, name: &str, args: Value) -> Result<Value> {
+fn confirmed(state: &Mutex<State>, name: &str, mut args: Value) -> Result<Value> {
+    if name=="survey_scene" || (name=="create_parts" && ["origin","key","yaw"].iter().any(|k| args.get(*k).is_some())) {
+        let st=state.lock().unwrap();
+        if !st.connected() || st.protocol<5 {return Err("Enregistre ta scène et relance Studio pour charger le plugin actualisé.".into())}
+    }
     if matches!(name,"place_import"|"link_assets"|"studio_quality"){
         let st=state.lock().unwrap();
         if !st.connected() || st.protocol<4 {return Err("Enregistre la scène et relance Studio pour activer le plugin actualisé.".into())}
@@ -685,17 +709,25 @@ fn confirmed(state: &Mutex<State>, name: &str, args: Value) -> Result<Value> {
         return crate::cloud::run(name, &args, |details| approve(state, details));
     }
     if !read_only(name) {
-        let (id, scene, epoch) = {
+        let (id, scene, epoch, direct) = {
             let st = state.lock().unwrap();
             if !st.connected() || !st.writes {
-                return Err("Connecte Studio et autorise les modifications dans le plugin.".into());
+                return Err("Ouvre ta scène en mode édition. Si l’ancien plugin est encore chargé, relance Studio.".into());
             }
-            (st.id.clone(), st.studio.clone(), st.epoch)
+            (st.id.clone(), st.studio.clone(), st.epoch, st.studio_all() && st.protocol>=5)
         };
-        let (display, payload) = if name == "edit_selection" {
-            if args["session"] != id {
-                return Err("Relis la sélection dans la scène actuelle.".into());
+        if name=="sync_script" && args["session"]!=id {return Err("La scène a changé.".into())}
+        if matches!(name,"edit_selection"|"link_assets") {
+            if !args.is_object() {return Err("Objet attendu".into())}
+            if name=="link_assets" && args.get("targetId").is_some() && !direct {
+                return Err("Épingle la cible dans Studio ou active le mode complet.".into())
             }
+            // Never accept the permission bit supplied by an agent.
+            args["_direct"]=json!(direct);
+        }
+        // In full mode the plugin prepares and rechecks the exact same handles in one undo recording.
+        if name=="edit_selection" && args["session"]!=id {return Err("Relis la scène actuelle.".into())}
+        let (display, payload) = if name == "edit_selection" && !direct {
             let preview = enqueue(state, "preview_selection", args, Some(epoch))?;
             let token = preview["token"]
                 .as_str()
@@ -742,7 +774,7 @@ fn enqueue(state: &Mutex<State>, name: &str, args: Value, epoch: Option<u64>) ->
             return Err("Connecte le plugin dans Studio".into());
         }
         if !read_only(name) && !st.writes {
-            return Err("Autorise les modifications dans Studio".into());
+            return Err("Reviens en mode édition dans Studio".into());
         }
         if !matches!(
             name,
@@ -754,6 +786,7 @@ fn enqueue(state: &Mutex<State>, name: &str, args: Value, epoch: Option<u64>) ->
                 | "place_import"
                 | "link_assets"
                 | "studio_quality"
+                | "survey_scene"
                 | "create_script"
                 | "sync_script"
                 | "scene_context"
@@ -860,7 +893,8 @@ impl Bridge {
             return Err("Réponds d’abord à la demande en cours.".into());
         }
         let allowed = ["build","scripts","selection","logs","tests"];
-        if grants.iter().any(|k|!allowed.contains(&k.as_str())) || (enabled && grants.is_empty()){
+        let full = enabled && grants.len()==1 && grants[0]=="studio_all";
+        if !full && (grants.iter().any(|k|!allowed.contains(&k.as_str())) || (enabled && grants.is_empty())){
             return Err("Sélectionne les actions autorisées.".into())
         }
         if st.grants!=grants {st.set_autonomy(false);}
@@ -1054,6 +1088,25 @@ impl Bridge {
         confirmed(&state, name, args)
     }
 }
+// Resolve the real file inside the active project. The raw sync_script route remains private.
+fn apply_script(state:&Mutex<State>, root:&str, args:&Value)->Result<Value>{
+    {
+        let st=state.lock().unwrap();
+        if !st.connected() || !st.writes || args["session"]!=st.id {return Err("Relis studio_status avant la synchronisation.".into())}
+    }
+    let path=args["path"].as_str().filter(|s| !s.is_empty() && s.len()<=512).ok_or("Chemin Luau requis")?;
+    let session=args["session"].as_str().filter(|s|!s.is_empty()).ok_or("Session Studio requise")?;
+    let source=crate::history::script_source(root,path)?;
+    let check=confirmed(state,"check_luau",json!({"project":root,"source":source,"forSync":true}))?;
+    if check["compiled"]!=true {return Err(check["diagnostic"].as_str().unwrap_or("Compilation Luau refusée").into())}
+    let project_key=check["projectKey"].as_str().filter(|k|!k.is_empty()).ok_or("Identifiant de synchronisation absent")?;
+    let label=std::path::Path::new(root).file_name().map(|p|p.to_string_lossy());
+    let mut receipt=confirmed(state,"sync_script",json!({"session":session,"projectKey":project_key,"projectName":label,"source":source,"path":path}))?;
+    if !receipt["path"].is_string(){return Err("Studio n’a pas confirmé le chemin du script.".into())}
+    receipt["compiled"]=json!(true);
+    receipt["playtested"]=json!(false);
+    Ok(receipt)
+}
 fn scoped(state:&Mutex<State>, v:&Value) -> Result<Value>{
     let name=v["name"].as_str().ok_or("Commande absente")?;
     let path=crate::engine::project(v["workspace"].as_str().ok_or("Projet requis")?)?;
@@ -1077,7 +1130,9 @@ fn scoped(state:&Mutex<State>, v:&Value) -> Result<Value>{
         }
         st.executing+=1;
     }
-    let result=confirmed(state,name,v["arguments"].clone());
+    let result=if name=="apply_script" {
+        apply_script(state,v["workspace"].as_str().unwrap(),&v["arguments"])
+    } else {confirmed(state,name,v["arguments"].clone())};
     state.lock().unwrap().executing-=1;
     result
 }
@@ -1414,4 +1469,95 @@ fn inactive_workspaces_are_isolated_and_timeouts_clear_live_sync() {
     assert_eq!(expired["liveSync"],"off");
     assert_eq!(expired["writes"],false);
     assert!(expired["studio"].is_null());
+}
+
+#[test]
+fn edit_mode_and_full_authority_are_independent() {
+    let mut st=State::default();
+    let window=key();
+    let mut hello=json!({"window":window,"id":"","protocol":5,"studio":"Map","writes":true,"studioAll":true});
+    assert_eq!(st.poll(hello.clone()).unwrap()["waiting"],true);
+    st.windows.get_mut(&window).unwrap().first=Instant::now()-Duration::from_secs(2);
+    let handshake=st.poll(hello.clone()).unwrap();
+    assert!(st.writes && st.connected());
+    assert_eq!(handshake["studioAll"],false);
+    hello["id"]=handshake["session"].clone();
+    let action=|name:&str|json!({"action":"studio","title":name,"target":"Map"});
+    assert!(!st.permitted(&action("create_parts")));
+    st.project=Some(std::env::temp_dir());
+    st.grants=vec!["studio_all".into()];
+    st.set_autonomy(true);
+    assert_eq!(st.poll(hello.clone()).unwrap()["studioAll"],true);
+    for title in ["create_parts","create_animation","create_ui","create_script","create_building",
+        "create_road","create_vfx","create_sound","sync_script","edit_selection","link_assets","place_import"]{
+        assert!(st.permitted(&action(title)),"{title}");
+    }
+    assert!(!st.permitted(&action("unknown")));
+    assert!(!st.permitted(&json!({"action":"studio","title":"create_parts","target":"Other"})));
+    for title in ["playtest","screen_capture","character_navigation","get_console_output","search_game_tree","insert_asset"] {
+        assert!(st.permitted(&json!({"action":"native","title":title,"target":"A","args":{"studio_id":"A"}})));
+    }
+    for action in ["upload","read","publish"] {
+        assert!(!st.permitted(&json!({"action":action,"title":"create_parts","target":"Map"})));
+    }
+    assert!(!st.permitted(&json!({"action":"native","title":"generate_mesh","target":"A","args":{"studio_id":"A"}})));
+    hello["writes"]=json!(false);
+    st.poll(hello.clone()).unwrap();
+    assert!(!st.permitted(&action("create_parts")));
+    hello["writes"]=json!(true);
+    st.seen=Some(Instant::now()-Duration::from_secs(7));
+    let next=st.poll(hello.clone()).unwrap();
+    assert_ne!(next["session"],hello["id"]);
+    assert!(st.writes && st.permitted(&action("create_parts")));
+    st.set_autonomy(false);
+    assert!(st.writes && !st.permitted(&action("create_parts")));
+}
+
+#[test]
+fn full_mode_compiles_the_requested_project_revision_before_sync() {
+    let dir=std::env::temp_dir().join(format!("vf-script-{}",key()));
+    fs::create_dir_all(dir.join("src")).unwrap();
+    let rel="src/Gate.server.luau";
+    let source="print(123)";
+    fs::write(dir.join(rel),source).unwrap();
+    let root=dir.to_str().unwrap();
+    assert!(crate::history::script_source(root,"../bad.lua").is_err());
+    assert!(crate::history::script_source(root,"src/token.luau").is_err());
+    let state=Arc::new(Mutex::new(State::default()));
+    let poll=json!({"id":"one","studio":"Map","protocol":5,"writes":true});
+    {
+        let mut st=state.lock().unwrap();
+        st.project=Some(crate::engine::project(root).unwrap());
+        st.grants=vec!["studio_all".into()];
+        st.set_autonomy(true);
+        st.poll(poll.clone()).unwrap();
+    }
+    for compiled in [false,true] {
+        let copy=state.clone();
+        let request=json!({"name":"apply_script","workspace":root,"arguments":{"path":rel,"session":"one","source":"ignored"}});
+        let worker=thread::spawn(move ||scoped(&copy,&request));
+        let (analysis,tx)=(0..400).find_map(|_|{
+            thread::sleep(Duration::from_millis(5));
+            state.lock().unwrap().local_job.take()
+        }).expect("compile required");
+        assert_eq!(analysis["params"]["source"],source);
+        tx.send(json!({"compiled":compiled,"projectKey":"k","diagnostic":"syntax"})).unwrap();
+        if !compiled {
+            assert!(worker.join().unwrap().is_err());
+            assert!(state.lock().unwrap().jobs.is_empty());
+            continue
+        }
+        let job=(0..400).find_map(|_|{
+            thread::sleep(Duration::from_millis(5));
+            state.lock().unwrap().poll(poll.clone()).unwrap().get("job").cloned()
+        }).expect("Studio did not receive script");
+        assert_eq!(job["action"],"sync_script");
+        assert_eq!(job["args"]["source"],source);
+        assert!(state.lock().unwrap().pending.is_none());
+        state.lock().unwrap().finish(json!({"studioId":"one","id":job["id"],"ok":true,"result":{"path":"ServerScriptService.VibeForge.src.Gate"}})).unwrap();
+        let receipt=worker.join().unwrap().unwrap();
+        assert_eq!(receipt["compiled"],true);
+        assert_eq!(receipt["playtested"],false);
+    }
+    fs::remove_dir_all(dir).unwrap();
 }

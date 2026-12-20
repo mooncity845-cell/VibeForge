@@ -212,7 +212,8 @@ export function timelines({
         )
           return;
         syncNote =
-          (status().autonomous && status().grants?.includes("scripts")
+          (status().studioAll ||
+          (status().autonomous && status().grants?.includes("scripts"))
             ? "Synchronisation · "
             : "Validation en attente · ") + path;
         notes();
@@ -280,9 +281,7 @@ export function timelines({
       }
       const st = status();
       if (!st.connected || !st.writes || !st.session)
-        return notice(
-          "Connecte la scène et autorise les modifications dans Studio.",
-        );
+        return notice("Ouvre la scène dans Studio en mode édition.");
       let key = saved("codeid:" + p);
       if (!key) {
         key = crypto.randomUUID();

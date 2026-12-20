@@ -146,8 +146,12 @@ const saved = (key) => {
 };
 const save = (key, v) => localStorage.setItem("vf2-" + key, JSON.stringify(v));
 const selectedActions = () => validActions(saved("autoActions18"));
+// A separate opt-in. Existing custom grants never escalate during updates.
+const fullEnabled = () =>
+  saved("studioAll20") === true && saved("autonomous") === true;
 const autoEnabled = () =>
-  saved("autonomous") === true && selectedActions().length > 0;
+  fullEnabled() ||
+  (saved("autonomous") === true && selectedActions().length > 0);
 const lowMotion = () =>
   saved("still") === true ||
   matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -790,7 +794,7 @@ async function setServer(enabled, b) {
     const state = await invoke("server", {
       enabled,
       autonomous: autoEnabled(),
-      actions: selectedActions(),
+      actions: fullEnabled() ? ["studio_all"] : selectedActions(),
     });
     if (!state || state.running !== enabled)
       throw Error("Vérifie la connexion locale.");
@@ -832,10 +836,14 @@ function connectionInfo() {
     return [
       sceneName(connected),
       writes
-        ? connected.autonomous
-          ? "Seules les actions que tu as cochées sont automatiques."
-          : "Modifications autorisées. Chaque envoi reste soumis à ton accord."
-        : "Lecture seule. Pour modifier la scène, ouvre Plugins → VibeForge dans Studio.",
+        ? connected.studioAll
+          ? "IA autorisée à tout faire dans Studio."
+          : connected.autonomous
+            ? "Seules les actions que tu as cochées sont automatiques."
+            : "Modifications autorisées. Chaque envoi reste soumis à ton accord."
+        : connected.protocol >= 5
+          ? "Arrête le test pour reprendre les modifications."
+          : "Enregistre ta scène et relance Studio pour charger le plugin mis à jour.",
     ];
   if (serverError) return ["Connexion indisponible", serverError];
   if (!running)
@@ -849,10 +857,7 @@ function connectionInfo() {
       "Plusieurs scènes sont ouvertes. Le code à six caractères apparaît dans VibeForge.",
     ];
   if (windows.length)
-    return [
-      "Connexion en cours…",
-      "VibeForge associe la scène en lecture seule.",
-    ];
+    return ["Connexion en cours…", "VibeForge vérifie la scène ouverte."];
   if (installation.terminalOnly) {
     if (connected.terminal?.active && connected.terminal.tools)
       return [
@@ -1236,7 +1241,11 @@ function pluginState() {
       return connected.pinned === 1
         ? "1 cible épinglée"
         : connected.pinned + " cibles épinglées";
-    return connected.writes ? "Modifications autorisées" : "Lecture seule";
+    return connected.writes
+      ? "Modifications autorisées"
+      : connected.protocol >= 5
+        ? "Test en cours"
+        : "Relance Studio";
   }
   if (!pluginOK) return plugin || "Vérification…";
   if (connected.windows?.length) return "Scène détectée";
@@ -1249,7 +1258,7 @@ function setup() {
   <div class="stepbar" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
   <small>Configuration de VibeForge</small>
   <div class="heroicon" id="checkIcon"></div><h1 id="checkTitle"></h1>
-  <p>La liaison locale démarre en lecture seule. Tu peux la suspendre à tout moment.</p>
+  <p>Le plugin se connecte en mode édition. Tu peux suspendre la connexion à tout moment.</p>
   <div class="checklist" aria-live="polite"></div>
   <div class="line"><button data-do="refresh" class="secondary">${icon("RefreshCw", 14)} Revérifier</button><button class="primary" data-do="done">Continuer ${icon("ArrowRight", 15)}</button></div>
   </div>`;
@@ -1342,12 +1351,13 @@ async function refresh() {
   }
 }
 let configuring = false;
-async function changeAutonomy(enabled, actions = []) {
-  actions = enabled ? validActions(actions) : [];
+async function changeAutonomy(enabled, actions = [], full = false) {
+  actions = enabled ? (full ? ["studio_all"] : validActions(actions)) : [];
   if (enabled && !actions.length)
     throw Error("Sélectionne les actions que tu veux autoriser.");
   const next = await invoke("autonomy", { enabled, actions });
-  save("autoActions18", actions);
+  save("studioAll20", enabled && full);
+  if (!full) save("autoActions18", actions);
   if (next) connected = next;
   save("autonomous", enabled);
   revision++;
@@ -1373,7 +1383,7 @@ async function configureStudio(first) {
       installed: installation,
       clis,
       agent: selected,
-      auto: autoEnabled(),
+      auto: !fullEnabled() && autoEnabled(),
       actions: selectedActions(),
       verify: async () => {
         const results = await invoke("verify_engines");
@@ -1464,33 +1474,54 @@ async function configureStudio(first) {
   }
 }
 function permissions(out) {
-  const active = autoEnabled();
+  const current = fullEnabled() ? "all" : autoEnabled() ? "auto" : "manual";
   out.classList.add("vfPermissions");
-  out.innerHTML = `<h1>Autorisations de l’IA</h1><p>Ce choix s’applique à tous les agents qui utilisent VibeForge sur ce PC.</p>${permissionCards(icon, active, selectedActions())}
-    <p id="autoExplain" ${active ? "" : "hidden"}>${automaticNote}</p>
-    <p>${permissionNote}</p><div class="line"><button id="saveMode" class="primary" disabled>Enregistrer</button><button id="wizard" class="secondary">${icon("Settings2", 15)} Refaire la configuration</button></div>`;
-  const wanted = () => $("input[name=permission]:checked").value === "auto";
+  out.innerHTML = `<h1>Autorisations de l’IA</h1><p>Le plugin est prêt à modifier la scène dès la connexion. Ce choix s’applique à tous les agents et projets de ce PC.</p>
+    ${permissionCards(icon, current === "auto", selectedActions())}
+    <p id="autoExplain" ${current === "auto" ? "" : "hidden"}>${automaticNote}</p>
+    <details class="advancedAccess" ${current === "all" ? "open" : ""}><summary>Paramètres avancés</summary>
+      <label><input id="allStudio" type="radio" name="permission" value="all" ${current === "all" ? "checked" : ""}>
+      <strong>IA autorisée à tout faire dans Studio</strong></label>
+      <p>Sans nouvelle confirmation, tes agents peuvent modifier les objets même sans épinglage, installer des scripts exécutables, placer des ressources, lire la console, tester le jeu et capturer la fenêtre Studio. Utilise ce mode avec des projets de confiance.</p>
+      <p>Le réglage reste actif après redémarrage. Utilise « Arrêter » en haut de la fenêtre pour revenir au mode manuel.</p>
+    </details>
+    <p>${permissionNote}</p>
+    <p id="allWarning" role="status" hidden>IA autorisée à tout faire dans Studio, sans confirmation pour les actions locales.</p>
+    <div class="line"><button id="saveMode" class="primary" disabled>Enregistrer</button><button id="wizard" class="secondary">${icon("Settings2", 15)} Refaire la configuration</button></div>`;
+  const mode = () => out.querySelector("input[name=permission]:checked").value;
   out.onchange = () => {
-    $("#autoExplain").hidden = !wanted();
-    $(".grantList").hidden = !wanted();
-    const actions = readActions(out);
-    $("#saveMode").disabled = wanted()
-      ? !actions.length ||
-        (active && String(actions) === String(selectedActions()))
-      : !active;
-    $("#saveMode").textContent = wanted()
-      ? "Activer l’autonomie"
-      : "Revenir au mode manuel";
+    const next = mode(),
+      actions = readActions(out);
+    $("#autoExplain").hidden = $(".grantList").hidden = next !== "auto";
+    $("#allWarning").hidden = next !== "all" || current === "all";
+    $("#saveMode").disabled =
+      (next === current &&
+        (next !== "auto" || String(actions) === String(selectedActions()))) ||
+      (next === "auto" && !actions.length);
+    $("#saveMode").textContent =
+      next === "all"
+        ? current === "all"
+          ? "Accès complet actif"
+          : "Activer l’accès complet"
+        : next === "auto"
+          ? "Enregistrer la sélection"
+          : "Validation manuelle";
   };
+  out.onchange();
   $("#saveMode").onclick = async (e) => {
+    const next = mode();
     e.currentTarget.disabled = true;
     try {
-      await changeAutonomy(wanted(), readActions(out));
-      settings("permissions");
-      notice("Autorisations enregistrées.");
+      await changeAutonomy(next !== "manual", readActions(out), next === "all");
+      if (out.isConnected) settings("permissions");
+      notice(
+        next === "all"
+          ? "Accès complet activé pour Studio."
+          : "Autorisations enregistrées.",
+      );
     } catch (error) {
       notice(error);
-      if ($("#saveMode")) $("#saveMode").disabled = false;
+      if (out.isConnected) out.onchange();
     }
   };
   $("#wizard").onclick = () => configureStudio(false).catch(notice);
@@ -1716,7 +1747,7 @@ function recordLink() {
     terminalText(),
     connected.connected
       ? connected.studio +
-        (connected.writes ? " · écriture autorisée" : " · lecture seule")
+        (connected.writes ? " · écriture autorisée" : " · édition indisponible")
       : "Aucune scène liée",
   ].join("  /  ");
   if (entry === lastEntry) return;
@@ -1777,6 +1808,11 @@ async function localAnalysis(job) {
       try {
         await compile(p.source, "VibeForge");
         result = { compiled: true, executed: false };
+        if (p.forSync && project && keyOf(p.project) === keyOf(project)) {
+          const key = "codeid:" + project;
+          result.projectKey = saved(key) || crypto.randomUUID();
+          save(key, result.projectKey);
+        }
       } catch (e) {
         result = {
           compiled: false,
@@ -1812,6 +1848,12 @@ function updateStatus() {
   const label = studioLabel(connected, serverError);
   $("#manage").title = "Roblox Studio · " + label + " · Réglages de connexion";
   $("#autoBadge").hidden = !(running && connected.autonomous);
+  const mode = connected.studioAll ? "Accès complet" : "IA auto";
+  if ($("#autoBadge").dataset.mode !== mode) {
+    $("#autoBadge").dataset.mode = mode;
+    $("#autoBadge").innerHTML =
+      icon("Sparkles", 14) + " " + mode + " · Arrêter";
+  }
   const sync = $(".sync");
   $(".sync span").textContent = label;
   sync.classList.toggle("online", !!live);
@@ -1843,10 +1885,17 @@ function updateStatus() {
       : "Lecture inactive";
     $("#writeAccess").textContent =
       "Modification de la scène " + (writes ? "autorisée" : "désactivée");
-    $("#writeHelp").textContent = live
-      ? "Plugins → VibeForge → " +
-        (writes ? "Revenir en lecture seule" : "Autoriser les modifications")
-      : "Connecte une scène dans Studio";
+    $("#writeHelp").textContent = writes
+      ? connected.studioAll
+        ? "Accès complet"
+        : connected.autonomous
+          ? "Actions sélectionnées"
+          : "Validation manuelle"
+      : live
+        ? connected.protocol >= 5
+          ? "Arrête le test"
+          : "Relance Studio"
+        : "En attente de Studio";
     $("#scriptAccess").textContent =
       "Synchronisation des scripts " +
       (syncMode === "synced"
@@ -1937,7 +1986,7 @@ function game() {
  <div>${icon("Radio")} Serveur local <span id="bridge"></span></div>
  </div><p id="bridgeNote"></p><details class="sessionLog"><summary>Journal de connexion</summary><pre id="termLog"></pre></details></section></div><div class="accessPanel">
     <div><b id="readAccess"></b><button id="server" class="secondary"></button></div>
-    <div><b id="writeAccess"></b><span id="writeHelp"></span></div>
+    <div><b id="writeAccess"></b><button id="writeHelp" class="secondary" data-section="permissions" title="Autorisations de l’IA"></button></div>
     <div><b id="scriptAccess"></b><button id="liveSettings" class="secondary" data-page="versions"></button></div>
     </div><div id="actions" class="line"><button class="secondary" data-inspect="inspect_scene">${icon("Layers")} Lire la scène</button><button class="secondary" data-inspect="audit_scene">${icon("Check")} Vérifier les objets</button><button class="secondary" data-inspect="studio_output">Erreurs Studio</button><button class="secondary" data-inspect="studio_quality">Mesurer la scène</button><button class="secondary" id="routeQA" ${project ? "" : "hidden"}>Parcours de test</button></div><pre id="report" hidden></pre><details id="captureViews" hidden><summary>Captures de contrôle · jour, nuit et intérieur</summary>
     <p>Dans Studio, cadre la vue et règle l’heure. Sélectionne la même scène dans le terminal natif. Chaque capture conserve l’heure mesurée par le plugin. Les images restent ici jusqu’au changement de page ou de scène.</p>

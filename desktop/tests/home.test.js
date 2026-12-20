@@ -15,7 +15,7 @@ test("Resume is chronological, cards keep their original menu indices", () => {
     assert.equal(openedLabel(t), "");
   assert.match(openedLabel(Date.now()), /^Ouvert le /);
 });
-test("A grant or stale scene never overrides read-only or disconnected", () => {
+test("Never advertise editing during play or a disconnected session", () => {
   const s = {
     running: true,
     studio: "Place2 · 0",
@@ -24,8 +24,12 @@ test("A grant or stale scene never overrides read-only or disconnected", () => {
   };
   assert.equal(studioLabel(s), "En attente de Studio");
   assert.equal(
+    studioLabel({ ...s, connected: true, protocol: 5, writes: false }),
+    "Place2 · Test en cours",
+  );
+  assert.equal(
     studioLabel({ ...s, connected: true, writes: false }),
-    "Place2 · Lecture seule",
+    "Place2 · Relancer Studio",
   );
   assert.equal(
     studioLabel({ ...s, connected: true }),

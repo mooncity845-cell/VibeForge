@@ -19,7 +19,7 @@ const modes = [
 export const permissionNote =
   "Le compte Roblox, les envois et les générations avec quota demandent toujours ton accord. Les terminaux gardent leurs propres autorisations.";
 export const automaticNote =
-  "Les écritures exigent le droit de modifier la scène. Les tests nécessitent aussi l’approbation de la fenêtre Studio.";
+  "En mode personnalisé, les tests nécessitent aussi l’approbation de la fenêtre Studio.";
 export const grants = [
   ["build", "Créer des objets, des interfaces et des effets"],
   ["selection", "Modifier la sélection épinglée"],
@@ -176,7 +176,7 @@ export function configure({
             : (installed.installed
                 ? "Roblox Studio détecté."
                 : "Roblox Studio non détecté.") +
-              " La scène s’ouvre en lecture seule."
+              " Le plugin est prêt à modifier la scène en mode édition."
         : step === 1
           ? "Les abonnements et les connexions restent gérés par chaque fournisseur."
           : (draft.permission === "auto" ? automaticNote + " " : "") +

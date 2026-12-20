@@ -59,7 +59,7 @@ fn safe_status(raw: &Value) -> Value {
         "session":if live {raw["session"].as_str()} else {None},
         "protocol":if live {raw["protocol"].as_u64().unwrap_or(0)} else {0},
         "liveSync":if writable {raw["liveSync"].as_str().unwrap_or("off")} else {"off"},
-        "writes":writable,"automatic":raw["autonomous"]==true,"selectedActions":raw["grants"],
+        "writes":writable,"studioAll":raw["studioAll"]==true,"automatic":raw["autonomous"]==true,"selectedActions":raw["grants"],
         "trustedNativeWindow":raw["trustedWindow"],"nativeHandshake":raw["terminal"]["active"]==true,
         "nativeTools":raw["terminal"]["tools"],"cloud":"explicit approval for each request"})
 }
@@ -106,7 +106,7 @@ pub fn snapshot(root: &str, details: bool) -> Value {
     state["nativeDetected"] = info["mcp"].clone();
     let mut data=json!({"host":"VibeForge","project":Path::new(root).file_name().map(|v|v.to_string_lossy()),"path":root,"studio":state,
         "mcp":"VibeForge stdio responding","engines":registry().as_object().unwrap().keys().collect::<Vec<_>>(),
-        "discover":"tools/list, engine_registry, studio_status. Native schemas require studio_native discover."});
+        "discover":"tools/list, engine_registry, studio_status. Protocol 5+: survey_scene. For real project scripts use apply_script. Native schemas require studio_native discover."});
     if details {
         data["projectData"] = notes(root);
         data["recentLocalVersions"] = history::run(root,json!({"op":"list"})).ok()
@@ -124,6 +124,8 @@ pub fn snapshot(root: &str, details: bool) -> Value {
                 "studio_playtest"|"roblox_read"|"roblox_upload"=>false,
                 "inspect_scene"|"audit_scene"|"studio_output"=>state["pluginActive"]==true,
                 "scene_context"|"search_scene"|"inspect_objects"=>state["protocol"].as_u64().unwrap_or(0)>=3,
+                "survey_scene"=>state["protocol"].as_u64().unwrap_or(0)>=5,
+                "apply_script"=>state["writes"]==true && state["projectActive"]==true,
                 "studio_quality"=>state["protocol"].as_u64().unwrap_or(0)>=4,
                 "place_import"|"link_assets"=>state["writes"]==true && state["protocol"].as_u64().unwrap_or(0)>=4,
                 "edit_selection"=>state["writes"]==true && state["protocol"].as_u64().unwrap_or(0)>=3,
