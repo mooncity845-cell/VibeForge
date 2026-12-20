@@ -145,7 +145,8 @@ function particles(host, p) {
   const layers = (p.emitters || [p])
     .slice(0, 6)
     .map((layer) => ({ p: layer, carry: 0, cloud: [] }));
-  const pArea=Number(p.area)||0;
+  const pArea = Number(p.area) || 0;
+  const rain = pArea > 0 && layers.some(({ p }) => p.direction === "down");
   const extent = Math.max(
     3,
     ...layers.map(
@@ -193,14 +194,14 @@ function particles(host, p) {
           lifetime:
             p.lifetime *
             (1 + (p.lifetimeVariance || 0) * (2 * Math.random() - 1)),
-          x: ((pArea || 0)*(Math.random()-0.5)),
-          y: pArea>1 ? extent*0.68 : 0,
+          x: pArea * (Math.random() - 0.5),
+          y: 0,
           dx: speed * Math.sin(angle),
           dy: speed * Math.cos(angle),
         });
         layer.carry--;
       }
-      const scale =
+      const scale = rain ? Math.min(canvas.width / pArea, canvas.height / (extent * 0.82)) :
         (Math.min(canvas.width, canvas.height) * (spread > 1.8 ? 0.38 : 0.51)) /
         extent;
       ctx.globalCompositeOperation =
@@ -247,7 +248,7 @@ function particles(host, p) {
         ctx.beginPath();
         ctx.ellipse(
           canvas.width / 2 + s.x * scale,
-          canvas.height * (spread > 1.8 ? 0.5 : 0.7) - s.y * scale,
+          canvas.height * (rain ? 0 : spread > 1.8 ? 0.5 : 0.7) - s.y * scale,
           radius,
           radius * (1 + (p.stretch || 0)),
           (s.age * (p.spin || 0) * Math.PI) / 180,
@@ -403,6 +404,7 @@ async function scene(host, a, bytes, views) {
     powerPreference: "low-power",
   });
   renderer.setPixelRatio(Math.min(1.5, devicePixelRatio));
+  Object.assign(renderer.domElement.style, { position: "absolute", inset: "0", width: "100%", height: "100%" });
   host.append(renderer.domElement);
   const controls = new OrbitControls(camera, renderer.domElement);
   const box = new T.Box3().setFromObject(model),

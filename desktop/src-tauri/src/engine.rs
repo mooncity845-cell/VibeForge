@@ -85,6 +85,8 @@ pub struct Asset {
 }
 #[path = "outputs.rs"]
 mod outputs;
+#[path = "production.rs"]
+pub mod production;
 fn write_asset(
     root: &Path,
     kind: &str,

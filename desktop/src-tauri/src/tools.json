@@ -537,6 +537,16 @@
         },
         "loop": {
           "type": "boolean"
+        },
+        "minDistance": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 1000
+        },
+        "maxDistance": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 10000
         }
       },
       "required": [
@@ -649,7 +659,10 @@
                   "cone",
                   "mesh",
                   "lathe",
-                  "tube"
+                  "tube",
+                  "opening",
+                  "loft",
+                  "extrude"
                 ]
               },
               "size": {
@@ -692,7 +705,14 @@
                   "light",
                   "stone",
                   "water",
-                  "paint"
+                  "paint",
+                  "steel",
+                  "asphalt",
+                  "leather",
+                  "plastic",
+                  "fabric",
+                  "wet",
+                  "weathered"
                 ]
               },
               "color": {
@@ -801,6 +821,77 @@
                 "minimum": 0,
                 "maximum": 16,
                 "description": "1-based joint index. 0 is fixed. Keep position in world metres."
+              },
+              "name": {
+                "type": "string"
+              },
+              "subdivide": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2
+              },
+              "collision": {
+                "type": "boolean"
+              },
+              "openingWidth": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 0.99
+              },
+              "openingHeight": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 0.99
+              },
+              "polygon": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 48,
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              },
+              "sections": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 32,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "y": {
+                      "type": "number",
+                      "minimum": -1,
+                      "maximum": 1
+                    },
+                    "rx": {
+                      "type": "number",
+                      "minimum": 0.001,
+                      "maximum": 1
+                    },
+                    "rz": {
+                      "type": "number",
+                      "minimum": 0.001,
+                      "maximum": 1
+                    },
+                    "x": {
+                      "type": "number",
+                      "minimum": -1,
+                      "maximum": 1
+                    },
+                    "z": {
+                      "type": "number",
+                      "minimum": -1,
+                      "maximum": 1
+                    }
+                  }
+                }
               }
             },
             "required": [
@@ -868,6 +959,9 @@
           },
           "minItems": 1,
           "maxItems": 16
+        },
+        "export": {
+          "type": "boolean"
         }
       },
       "required": [],
@@ -1004,6 +1098,12 @@
             "tropical",
             "arid"
           ]
+        },
+        "district": {
+          "type": "boolean"
+        },
+        "export": {
+          "type": "boolean"
         }
       },
       "required": [],
@@ -1149,6 +1249,29 @@
                 "type": "number",
                 "minimum": 0,
                 "maximum": 1
+              },
+              "font": {
+                "type": "string",
+                "enum": [
+                  "medium",
+                  "bold",
+                  "mono"
+                ]
+              },
+              "token": {
+                "type": "string",
+                "enum": [
+                  "panel",
+                  "accent",
+                  "ink",
+                  "muted",
+                  "danger"
+                ]
+              },
+              "transition": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
               }
             },
             "required": [
@@ -1165,6 +1288,26 @@
         "autoFit": {
           "type": "boolean",
           "description": "Move overflowing custom elements into bounds, fit text and report corrections"
+        },
+        "palette": {
+          "type": "object",
+          "properties": {
+            "panel": {
+              "type": "string"
+            },
+            "accent": {
+              "type": "string"
+            },
+            "ink": {
+              "type": "string"
+            },
+            "muted": {
+              "type": "string"
+            },
+            "danger": {
+              "type": "string"
+            }
+          }
         }
       },
       "required": [],
@@ -1303,6 +1446,51 @@
           "minimum": 0,
           "maximum": 0.5,
           "description": "Blend final fraction back to first pose on custom looping tracks"
+        },
+        "reach": {
+          "type": "object",
+          "properties": {
+            "side": {
+              "type": "string",
+              "enum": [
+                "left",
+                "right"
+              ]
+            },
+            "upper": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 5
+            },
+            "lower": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 5
+            },
+            "targets": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "time": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 12
+                  },
+                  "forward": {
+                    "type": "number",
+                    "minimum": -10,
+                    "maximum": 10
+                  },
+                  "down": {
+                    "type": "number",
+                    "minimum": -10,
+                    "maximum": 10
+                  }
+                }
+              }
+            }
+          }
         }
       },
       "required": [],
@@ -1545,6 +1733,11 @@
           },
           "minItems": 1,
           "maxItems": 6
+        },
+        "area": {
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 240
         }
       },
       "required": [],
@@ -1739,6 +1932,37 @@
           "minimum": 0,
           "maximum": 2,
           "description": "Mid-side stereo width for custom audio, 1 is unchanged"
+        },
+        "bassDb": {
+          "type": "number",
+          "minimum": -15,
+          "maximum": 15
+        },
+        "trebleDb": {
+          "type": "number",
+          "minimum": -15,
+          "maximum": 15
+        },
+        "ratio": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "thresholdDb": {
+          "type": "number",
+          "minimum": -40,
+          "maximum": 0
+        },
+        "normalize": {
+          "type": "boolean"
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
         }
       },
       "required": [],
@@ -1949,6 +2173,40 @@
           "minimum": 0,
           "maximum": 0.45,
           "description": "Delay offbeat eighth notes by this fraction of half a beat"
+        },
+        "bassDb": {
+          "type": "number",
+          "minimum": -15,
+          "maximum": 15
+        },
+        "trebleDb": {
+          "type": "number",
+          "minimum": -15,
+          "maximum": 15
+        },
+        "ratio": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "thresholdDb": {
+          "type": "number",
+          "minimum": -40,
+          "maximum": 0
+        },
+        "normalize": {
+          "type": "boolean"
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "exportMidi": {
+          "type": "boolean"
         }
       },
       "required": [],
@@ -2285,6 +2543,65 @@
       "readOnlyHint": false,
       "destructiveHint": false,
       "openWorldHint": true
+    }
+  },
+  {
+    "name": "produce_scene",
+    "description": "Plan a local production. Set execute=true to generate all assets, or step=1..N for one stage with progress between calls. No upload or Studio insertion.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "scene"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scene": {
+          "type": "string",
+          "enum": [
+            "miami",
+            "h145",
+            "coast",
+            "hospital",
+            "rescue",
+            "hud",
+            "cinematic"
+          ]
+        },
+        "profile": {
+          "type": "string",
+          "enum": [
+            "lite",
+            "balanced",
+            "ultra"
+          ]
+        },
+        "execute": {
+          "type": "boolean"
+        },
+        "export": {
+          "type": "boolean"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "intensity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "tonic": {
+          "type": "integer",
+          "minimum": 36,
+          "maximum": 60
+        }
+      }
     }
   }
 ]

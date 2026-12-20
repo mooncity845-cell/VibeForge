@@ -83,10 +83,13 @@ fn call(root: &str, method: &str, args: Value) -> Result<Value> {
         }
         _ => (),
     }
+    if method == "produce_scene" {
+        return engine::production::run(root, args);
+    }
     if let Some(kind) = method.strip_prefix("forge_") {
         let a = engine::generate(root, kind, args)?;
         return Ok(
-            json!({"id":a.id,"name":a.name,"kind":a.kind,"path":format!(".vibeforge/assets/{}",a.file),"bytes":a.bytes,"meshes":a.payload.get("meshes"),"triangles":a.payload.get("triangles"),"materials":a.payload.get("materials"),"textures":a.payload.get("textures"),"hinges":a.payload.get("hinges"),"adjustments":a.payload.get("adjustments")}),
+            json!({"qc":a.payload["qc"],"exports":a.payload["exports"],"id":a.id,"name":a.name,"kind":a.kind,"path":format!(".vibeforge/assets/{}",a.file),"bytes":a.bytes,"meshes":a.payload.get("meshes"),"triangles":a.payload.get("triangles"),"materials":a.payload.get("materials"),"textures":a.payload.get("textures"),"hinges":a.payload.get("hinges"),"adjustments":a.payload.get("adjustments")}),
         );
     }
     if method == "list_assets" {
