@@ -212,7 +212,7 @@ export function timelines({
         )
           return;
         syncNote =
-          (status().autonomous
+          (status().autonomous && status().grants?.includes("scripts")
             ? "Synchronisation · "
             : "Validation en attente · ") + path;
         notes();
@@ -229,6 +229,7 @@ export function timelines({
         });
         if (w !== watch) return;
         w.sent.set(path, source);
+        w.synced = true;
         syncNote = "Synchronisé · " + result.path;
         return;
       }
@@ -352,6 +353,13 @@ export function timelines({
   return {
     page,
     tick,
+    live(p, session) {
+      return watch?.p === p && watch.session === session
+        ? watch.synced
+          ? "synced"
+          : "watching"
+        : "off";
+    },
     change() {
       stop("");
       backupNote = "";

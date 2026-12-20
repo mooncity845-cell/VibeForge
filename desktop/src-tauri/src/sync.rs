@@ -1073,8 +1073,7 @@ fn scoped(state:&Mutex<State>, v:&Value) -> Result<Value>{
 pub fn remote_for(root:&str, name: &str, args: Value) -> Result<Value> {
     let keys = credentials()?;
     let body = json!({"workspace":root,"name":name,"arguments":args}).to_string();
-    let mut stream =
-        TcpStream::connect(("127.0.0.1", PORT)).map_err(|_| "Active le serveur dans VibeForge")?;
+    let mut stream = TcpStream::connect_timeout(&std::net::SocketAddr::from(([127,0,0,1],PORT)),Duration::from_millis(450)).map_err(|_| "Active le serveur dans VibeForge")?;
     stream
         .set_read_timeout(Some(if name=="studio_status" {Duration::from_millis(650)} else {Duration::from_secs(195)}))
         .map_err(|e| e.to_string())?;

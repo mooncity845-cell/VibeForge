@@ -1,6 +1,8 @@
 import {
   configure,
   permissionCards,
+  readActions,
+  validActions,
   permissionNote,
   automaticNote,
 } from "./onboarding.js";
@@ -12,7 +14,8 @@ import { art, coverKey } from "./covers.js";
 import logoURL from "../src-tauri/icons/icon.png";
 import "./style.css";
 import "./orbit.css";
-import { sky } from "./sky.js";
+import { sky } from "./constellation.js";
+import "./indigo.css";
 import { Pause, Play } from "lucide";
 import "@xterm/xterm/css/xterm.css";
 import { Terminal } from "@xterm/xterm";
@@ -139,6 +142,19 @@ const saved = (key) => {
   }
 };
 const save = (key, v) => localStorage.setItem("vf2-" + key, JSON.stringify(v));
+const selectedActions = () => validActions(saved("autoActions18"));
+const autoEnabled = () =>
+  saved("autonomous") === true && selectedActions().length > 0;
+const lowMotion = () =>
+  saved("still") === true ||
+  matchMedia("(prefers-reduced-motion: reduce)").matches;
+const setMotion = () =>
+  document.documentElement.classList.toggle("quiet", lowMotion());
+setMotion();
+matchMedia("(prefers-reduced-motion: reduce)").addEventListener(
+  "change",
+  setMotion,
+);
 let font = saved("font") || 14;
 let installation = {},
   pluginOK = false,
@@ -208,6 +224,19 @@ const vault = timelines({
   blocked: () =>
     configuring || modal.open || approval.open || !!connected.pending,
 });
+let lastWorkspace = "";
+async function bindWorkspace(path = project, force = false) {
+  if (!connected.running) {
+    lastWorkspace = "";
+    return;
+  }
+  const session = connected.session || "";
+  const live = path ? vault.live(path, session) : "off";
+  const key = JSON.stringify([path, session, live]);
+  if (!force && lastWorkspace === key) return;
+  await invoke("workspace", { project: path, session, live });
+  lastWorkspace = key;
+}
 const activeFor = (p) =>
   sessions.filter((s) => s.project === p && !s.ended).length;
 const keyOf = (p) => p.toLowerCase().replaceAll("/", "\\").replace(/\\+$/, "");
@@ -516,8 +545,9 @@ function home() {
     <section class="launchpad tools">
       <div class="vista">${sky()}</div>
       <div class="heroCopy">
-        <h1>Que veux-tu créer ?</h1>
-        <p>Un nouveau jeu Roblox ou la suite de ton projet.</p>
+        <div class="overline"><i></i> ESPACE DE CRÉATION</div>
+        <h1>Donne vie à<br><span>ton univers.</span></h1>
+        <p>Crée ton jeu Roblox avec ton agent IA.</p>
         <div class="line"><button class="primary" data-do="create">${icon("Plus", 18)} Nouveau projet</button><button class="secondary" data-do="open">${icon("FolderOpen", 17)} Ouvrir un dossier</button></div>
       </div>
       <button class="motion icon"></button>
@@ -528,14 +558,16 @@ function home() {
   const panel = $(".launchpad"),
     motion = $(".motion");
   const play = () => {
-    const paused = saved("still") === true;
+    const paused = lowMotion();
     panel.classList.toggle("still", paused);
     motion.title = paused ? "Animer le paysage" : "Suspendre l’animation";
     motion.setAttribute("aria-label", motion.title);
     motion.innerHTML = icon(paused ? "Play" : "Pause", 14);
   };
+  motion.disabled = matchMedia("(prefers-reduced-motion: reduce)").matches;
   motion.onclick = () => {
     save("still", !saved("still"));
+    setMotion();
     play();
   };
   play();
@@ -576,9 +608,18 @@ function cards() {
     `<div class="blank"><button class="emptyaction" data-do="open" aria-label="Ouvrir un dossier">${icon("FolderOpen", 28)}</button><div><h2>Aucun projet récent</h2><p>Les projets que tu ouvres sur ce PC apparaîtront ici.</p></div></div>`;
 }
 
-function closeTab(p, forget = false) {
+async function closeTab(p, forget = false) {
   if (activeFor(p))
     return notice("Ferme d’abord les terminaux actifs de ce projet.");
+  if (project === p) {
+    try {
+      await bindWorkspace("", true);
+    } catch (e) {
+      notice(e);
+      return;
+    }
+    vault.change();
+  }
   for (const s of sessions.filter((s) => s.project === p)) closeSession(s);
   projects = projects.filter((x) => x !== p);
   if (forget) {
@@ -598,7 +639,7 @@ function createProject() {
   show(
     "Nouveau projet",
     `<form id="newProject"><label>Nom du projet<input id="name" required maxlength="96" placeholder="Mon jeu Roblox" autocomplete="off"></label>
-  <p>Choisis où créer le dossier de travail. Ton jeu dans Roblox Studio reste inchangé.</p>
+  <p>Ton projet commence dans un dossier vide. Tu pourras ensuite le relier à Studio.</p>
   <button class="primary">Choisir l’emplacement ${icon("ArrowRight", 15)}</button></form>`,
   );
   $("#name").focus();
@@ -637,6 +678,16 @@ async function switchProject(path, fast = false) {
     return false;
   }
   if (before !== generation) return false;
+  try {
+    await bindWorkspace(p, true);
+  } catch (e) {
+    notice(e);
+    return false;
+  }
+  if (before !== generation) {
+    await bindWorkspace(project, true);
+    return false;
+  }
   const existing = projects.includes(p);
   if (!existing) projects.push(p);
   if (project !== p) vault.change();
@@ -689,11 +740,13 @@ async function setServer(enabled, b) {
   try {
     const state = await invoke("server", {
       enabled,
-      autonomous: saved("autonomous") === true,
+      autonomous: autoEnabled(),
+      actions: selectedActions(),
     });
     if (!state || state.running !== enabled)
       throw Error("Vérifie la connexion locale.");
     connected = state;
+    await bindWorkspace(project, true);
     terminalError = "";
     retryAt = 0;
     failures = 0;
@@ -731,7 +784,7 @@ function connectionInfo() {
       connected.studio || "Studio connecté",
       writes
         ? connected.autonomous
-          ? "L’IA peut modifier cette scène et ses scripts sans validation répétée."
+          ? "Seules les actions que tu as cochées sont automatiques."
           : "Modifications autorisées. Chaque envoi reste soumis à ton accord."
         : "Lecture seule. Pour modifier la scène, ouvre Plugins → VibeForge dans Studio.",
     ];
@@ -943,16 +996,16 @@ async function launch(agent) {
     el = document.createElement("article");
   el.innerHTML = `<div class="panehead" draggable="true">${icon("GripVertical", 15)}<span class="cli ${agent}">${icon("Prompt", 15)}</span><b>${providers[agent]}</b><small class="live">Démarrage…</small><span class="space"></span><button class="icon speak" title="Dicter · Ctrl Espace" aria-label="Dicter">${icon("Mic", 15)}</button><button class="icon max" title="Agrandir ou réduire"></button><button class="icon close" title="Fermer le terminal">${icon("X", 15)}</button></div><div class="term"></div>`;
   const term = new Terminal({
-    cursorBlink: true,
-    scrollback: 3000,
+    cursorBlink: !lowMotion(),
+    scrollback: 1800,
     fontSize: font,
     fontFamily: "Cascadia Mono, Consolas, monospace",
     lineHeight: 1.15,
     theme: {
-      background: "#101115",
-      foreground: "#e1e6ed",
-      cursor: "#86ebbc",
-      selectionBackground: "#354d55",
+      background: "#090B10",
+      foreground: "#F5F7FF",
+      cursor: "#96a5ff",
+      selectionBackground: "#383675",
       green: "#81dfb7",
       brightGreen: "#9bfacb",
       blue: "#7baffd",
@@ -966,6 +1019,46 @@ async function launch(agent) {
   $("#panes").append(el);
   const s = { id, term, fit, el, agent, project, ready: false };
   sessions.push(s);
+  if (agent !== "powershell") {
+    const form = document.createElement("form");
+    form.className = "composer";
+    form.innerHTML = `<textarea rows="1" maxlength="8000" aria-label="Message pour ${providers[agent]}" placeholder="Écris à ${providers[agent]}…" disabled></textarea><button type="submit" class="primary" aria-label="Envoyer au terminal" title="Envoyer au terminal" disabled>${icon("ArrowUpRight", 17)}</button>`;
+    const field = form.querySelector("textarea"),
+      button = form.querySelector("button");
+    field.oninput = () => {
+      button.disabled = !s.ready || s.ended || !field.value.trim();
+      field.style.height = "auto";
+      field.style.height = Math.min(110, field.scrollHeight) + "px";
+    };
+    field.onkeydown = (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        if (!button.disabled) form.requestSubmit();
+      }
+    };
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      if (!s.ready || s.ended || button.disabled || s.project !== project)
+        return;
+      const text = field.value
+        .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ")
+        .trim();
+      if (!text) return;
+      button.disabled = true;
+      field.disabled = true;
+      try {
+        await invoke("input", { id, data: text + "\r" });
+        field.value = "";
+      } catch (err) {
+        notice(err);
+      } finally {
+        field.disabled = s.ended;
+        field.oninput();
+        if (!s.ended) term.focus();
+      }
+    };
+    el.append(form);
+  }
   el.querySelector(".speak").onclick = () =>
     voice(s, { show, modal, invoke, notice, saved, save }).catch(notice);
   term.open(el.querySelector(".term"));
@@ -1041,16 +1134,20 @@ async function launch(agent) {
     };
   };
   try {
-    await invoke("launch", {
+    await bindWorkspace(s.project, true);
+    const result = await invoke("launch", {
       project: s.project,
       id,
       agent,
       cols: term.cols,
       rows: term.rows,
     });
+    if (result?.warning) notice(result.warning);
     if (!sessions.includes(s)) return invoke("kill", { id });
     if (!s.ended) {
       s.ready = true;
+      const field = el.querySelector(".composer textarea");
+      if (field) field.disabled = false;
       if (pendingInput) {
         invoke("input", { id, data: pendingInput }).catch(notice);
         pendingInput = "";
@@ -1065,6 +1162,7 @@ async function launch(agent) {
   }
 }
 function closeSession(s) {
+  clearTimeout(s.idle);
   if (!s.ended) invoke("kill", { id: s.id }).catch(notice);
   s.ro.disconnect();
   s.term.dispose();
@@ -1209,8 +1307,12 @@ async function refresh() {
   }
 }
 let configuring = false;
-async function changeAutonomy(enabled) {
-  const next = await invoke("autonomy", { enabled });
+async function changeAutonomy(enabled, actions = []) {
+  actions = enabled ? validActions(actions) : [];
+  if (enabled && !actions.length)
+    throw Error("Sélectionne les actions que tu veux autoriser.");
+  const next = await invoke("autonomy", { enabled, actions });
+  save("autoActions18", actions);
   if (next) connected = next;
   save("autonomous", enabled);
   revision++;
@@ -1226,7 +1328,8 @@ async function configureStudio(first) {
   )
     return;
   configuring = true;
-  let changedPlugin = false;
+  let changedPlugin = false,
+    firstTimer;
   try {
     await detect();
     const applied = await configure({
@@ -1235,10 +1338,52 @@ async function configureStudio(first) {
       installed: installation,
       clis,
       agent: selected,
-      auto: saved("autonomous") === true,
+      auto: autoEnabled(),
+      actions: selectedActions(),
+      verify: async () => {
+        const results = await invoke("verify_engines");
+        if (!Array.isArray(results) || results.length !== 7)
+          throw Error("Diagnostic incomplet");
+        const count = results.filter((item) => item.ok).length;
+        return count + " / 7 vérifiés";
+      },
+      status: () => [
+        [
+          "Roblox Studio",
+          connected.connected || studioOpen
+            ? "Ouvert"
+            : installation.installed
+              ? "Installé"
+              : "Non détecté",
+        ],
+        [
+          "Plugin",
+          installation.terminalOnly
+            ? "Désactivé"
+            : connected.connected
+              ? "Actif"
+              : pluginOK || installation.pluginInstalled
+                ? "Installé"
+                : "Non vérifié",
+        ],
+        [
+          "Connexion",
+          connected.connected
+            ? connected.studio
+            : connected.running
+              ? "En attente de Studio"
+              : "En pause",
+        ],
+        [
+          "Agents détectés",
+          String(
+            clis.filter((c) => c.id !== "powershell" && c.installed).length,
+          ),
+        ],
+      ],
       online: automatic(),
       first,
-      apply: async ({ connection, permission, agent }) => {
+      apply: async ({ connection, permission, agent, actions }) => {
         if (connected.pending || connected.terminal?.busy)
           throw Error("Termine la demande Studio en cours.");
         const online = connection !== "offline",
@@ -1247,27 +1392,34 @@ async function configureStudio(first) {
         if (online && enablePlugin === !!installation.terminalOnly) {
           plugin = await invoke("companion", { enable: enablePlugin });
           installation.terminalOnly = !enablePlugin;
+          await bindWorkspace(project,true);
           changedPlugin = true;
         }
-        if (!first) {
-          if (!online && connected.running && !(await setServer(false)))
-            throw Error(serverError);
-          await changeAutonomy(autonomous);
-        }
+        if (!online && connected.running && !(await setServer(false)))
+          throw Error(serverError);
+        await changeAutonomy(autonomous, actions);
         save("agent", agent === "later" ? null : agent);
         save("autoStudio", online);
         save("autonomous", autonomous);
+        if (first) {
+          if (online && !connected.running) await setServer(true);
+          if (online && enablePlugin) await verifyPlugin();
+          await poll().catch(notice);
+          firstTimer = setInterval(() => poll().catch(notice), 2000);
+        }
       },
     });
+    clearInterval(firstTimer);
     if (first) save("onboarding16", true);
     if (first || applied) {
       if (automatic() && !connected.running) await setServer(true);
       await Promise.all([
         detect(),
-        automatic() ? verifyPlugin() : Promise.resolve(),
+        automatic() && !(first && applied) ? verifyPlugin() : Promise.resolve(),
         poll(),
       ]);
       if (!first) settings("permissions");
+      if (applied === "create") createProject();
       if (changedPlugin)
         notice("Relance Studio pour appliquer le changement de plugin.");
     }
@@ -1277,15 +1429,20 @@ async function configureStudio(first) {
   }
 }
 function permissions(out) {
-  const active = saved("autonomous") === true;
+  const active = autoEnabled();
   out.classList.add("vfPermissions");
-  out.innerHTML = `<h1>Autorisations de l’IA</h1><p>Ce choix s’applique à tous les agents qui utilisent VibeForge sur ce PC.</p>${permissionCards(icon, active)}
+  out.innerHTML = `<h1>Autorisations de l’IA</h1><p>Ce choix s’applique à tous les agents qui utilisent VibeForge sur ce PC.</p>${permissionCards(icon, active, selectedActions())}
     <p id="autoExplain" ${active ? "" : "hidden"}>${automaticNote}</p>
     <p>${permissionNote}</p><div class="line"><button id="saveMode" class="primary" disabled>Enregistrer</button><button id="wizard" class="secondary">${icon("Settings2", 15)} Refaire la configuration</button></div>`;
   const wanted = () => $("input[name=permission]:checked").value === "auto";
   out.onchange = () => {
     $("#autoExplain").hidden = !wanted();
-    $("#saveMode").disabled = wanted() === active;
+    $(".grantList").hidden = !wanted();
+    const actions = readActions(out);
+    $("#saveMode").disabled = wanted()
+      ? !actions.length ||
+        (active && String(actions) === String(selectedActions()))
+      : !active;
     $("#saveMode").textContent = wanted()
       ? "Activer l’autonomie"
       : "Revenir au mode manuel";
@@ -1293,7 +1450,7 @@ function permissions(out) {
   $("#saveMode").onclick = async (e) => {
     e.currentTarget.disabled = true;
     try {
-      await changeAutonomy(wanted());
+      await changeAutonomy(wanted(), readActions(out));
       settings("permissions");
       notice("Autorisations enregistrées.");
     } catch (error) {
@@ -1373,7 +1530,39 @@ function settings(tab = "agents") {
   out.innerHTML = `<h1>Agents et terminal</h1><p>Les agents utilisent leurs propres comptes et les autorisations du dossier ouvert.</p>
   <label class="control">Taille du texte <input id="font" type="number" min="10" max="22" value="${font}"></label>
   <h3>Assistants locaux</h3><div class="choices">${clis.map((c) => `<div><span class="cli ${c.id}">${icon("Prompt")}</span>${providers[c.id]}<small>${c.installed ? "Détecté" : "Absent"}</small>${["grok", "agy"].includes(c.id) ? `<button data-mcp="${c.id}" ${!project ? "disabled" : ""}>Activer MCP</button>` : ""}</div>`).join("")}</div>
-  <p>Codex, Claude Code et OpenCode reçoivent les outils au démarrage. Pour Grok et Antigravity, ouvre un projet puis active MCP ici. Les configurations existantes sont conservées.</p><button class="secondary" data-do="detect">${icon("RefreshCw")} Relancer la détection</button>`;
+  <p>Les agents utilisent le contexte du projet au démarrage. Pour Grok et Antigravity, les configurations existantes sont conservées. En cas de conflit, vérifie la configuration MCP.</p><button class="secondary" data-do="detect">${icon("RefreshCw")} Relancer la détection</button>`;
+  out.insertAdjacentHTML(
+    "beforeend",
+    `<label class="control"><input type="checkbox" id="quietMode" ${lowMotion() ? "checked" : ""}> Réduire les animations</label>
+    ${project ? `<h3>Consignes pour ${esc(basename(project))}</h3><textarea id="brief" rows="3" maxlength="900" aria-label="Consignes du projet" placeholder="Direction artistique, règles du jeu, contraintes…" disabled></textarea><p>Enregistrées sur ce PC, hors du dossier de jeu. Disponibles aux agents via le contexte MCP.</p><button class="secondary" id="keepBrief" disabled>Enregistrer les consignes</button>` : ""}`,
+  );
+  $("#quietMode").disabled = matchMedia(
+    "(prefers-reduced-motion: reduce)",
+  ).matches;
+  $("#quietMode").onchange = (e) => {
+    save("still", e.target.checked);
+    setMotion();
+  };
+  if (project) {
+    const path = project,
+      input = $("#brief"),
+      button = $("#keepBrief");
+    invoke("project_brief", { project: path, text: null })
+      .then((text) => {
+        if (!input.isConnected || path !== project) return;
+        input.value = text || "";
+        input.disabled = button.disabled = false;
+      })
+      .catch(notice);
+    button.onclick = async () => {
+      try {
+        await invoke("project_brief", { project: path, text: input.value });
+        notice("Consignes enregistrées.");
+      } catch (e) {
+        notice(e);
+      }
+    };
+  }
   $("#font").onchange = (e) => {
     font = Math.min(22, Math.max(10, Number(e.target.value) || 14));
     e.target.value = font;
@@ -1445,6 +1634,14 @@ async function go(next) {
   $("#other").hidden = page === "agents";
   $("#other").replaceChildren();
   $("#other").scrollTop = 0;
+  if (!lowMotion())
+    $("#other").animate(
+      [
+        { opacity: 0, transform: "translateY(6px)" },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: 245, easing: "ease-out" },
+    );
   maxId = "";
   if (page === "home") home();
   else if (page === "setup") setup();
@@ -1642,8 +1839,9 @@ async function poll() {
     const next = await invoke("status");
     if (revision !== current) return;
     connected = next;
-    if (!connected.connected || studioOpen === null)
-      studioOpen = await invoke("studio_open").catch(() => null);
+    await bindWorkspace();
+    if (connected.connected) studioOpen = true;
+    else studioOpen = await invoke("studio_open").catch(() => null);
     if (revision !== current) return;
     if (
       studioOpen === false &&
@@ -1661,7 +1859,7 @@ async function poll() {
     }
     if (connected.running) void wakeTerminal();
     if (before && !connected.connected && !modal.open)
-      notice("Studio déconnecté");
+      notice("Studio déconnecté · reconnexion automatique en attente");
     if (!before && connected.connected && !modal.open) {
       notice("Scène connectée · " + connected.studio);
       if (page === "connect" && !approval.open) await go("agents");
@@ -1856,6 +2054,8 @@ document.addEventListener("click", async (e) => {
         agents();
         break;
       case "home":
+        await bindWorkspace("", true);
+        vault.change();
         project = "";
         await go("home");
         break;
@@ -1938,15 +2138,32 @@ document.addEventListener("keydown", (e) => {
 async function boot() {
   try {
     recent = (saved("recent4") || []).filter((p) => typeof p === "string" && p);
-    await listen("terminal-output", ({ payload }) =>
-      sessions
-        .find((s) => s.id === payload.id)
-        ?.term.write(new Uint8Array(payload.data)),
-    );
+    await listen("terminal-output", ({ payload }) => {
+      const session = sessions.find((s) => s.id === payload.id);
+      if (!session || session.ended) return;
+      session.term.write(new Uint8Array(payload.data));
+      const label = session.el.querySelector(".live");
+      if (!label.classList.contains("streaming")) {
+        label.classList.add("streaming");
+        label.textContent = "Sortie en cours";
+      }
+      clearTimeout(session.idle);
+      session.idle = setTimeout(() => {
+        if (!session.ended) {
+          label.textContent = "Actif";
+          label.classList.remove("streaming");
+        }
+      }, 850);
+    });
     await listen("terminal-exit", ({ payload }) => {
       const s = sessions.find((x) => x.id === payload.id);
       if (s) {
         s.ended = true;
+        s.el
+          .querySelectorAll(".composer textarea,.composer button")
+          .forEach((n) => (n.disabled = true));
+        clearTimeout(s.idle);
+        s.el.querySelector(".live").classList.remove("streaming");
         s.el.querySelector(".live").textContent =
           "Terminé · " + (payload.code ?? "");
         renderHeader();

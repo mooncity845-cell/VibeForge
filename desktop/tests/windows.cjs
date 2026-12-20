@@ -58,27 +58,55 @@ try {
   assert.match(replies[0].instructions, /RemoteEvent/);
   assert.match(replies[0].instructions, /nativeDetected/);
   assert.match(replies[0].instructions, /Empty selection/);
-  fs.writeFileSync(path.join(dir,"AGENTS.md"),"UNTRUSTED_SENTINEL_DO_NOT_INJECT");
+  fs.writeFileSync(
+    path.join(dir, "AGENTS.md"),
+    "UNTRUSTED_SENTINEL_DO_NOT_INJECT",
+  );
   const ctxRequests = [
-    ["initialize",{}],["resources/list",{}],["resources/read",{uri:"vibeforge://agent/context"}],
-    ["tools/call",{name:"agent_context",arguments:{details:true}}],
-    ["tools/call",{name:"engine_registry",arguments:{engine:"forge_3d"}}],
-    ["tools/call",{name:"produce_scene",arguments:{scene:"city"}}]
+    ["initialize", {}],
+    ["resources/list", {}],
+    ["resources/read", { uri: "vibeforge://agent/context" }],
+    ["tools/call", { name: "agent_context", arguments: { details: true } }],
+    [
+      "tools/call",
+      { name: "engine_registry", arguments: { engine: "forge_3d" } },
+    ],
+    ["tools/call", { name: "produce_scene", arguments: { scene: "city" } }],
   ];
-  const ctx = execute(["--mcp",dir],ctxRequests.map(([method,params],id)=>JSON.stringify({jsonrpc:"2.0",method,params,id})).join("\n")+"\n")
-    .trim().split(/\r?\n/).map(x=>JSON.parse(x).result);
-  assert.match(ctx[0].instructions,/agent_context/);
+  const ctx = execute(
+    ["--mcp", dir],
+    ctxRequests
+      .map(([method, params], id) =>
+        JSON.stringify({ jsonrpc: "2.0", method, params, id }),
+      )
+      .join("\n") + "\n",
+  )
+    .trim()
+    .split(/\r?\n/)
+    .map((x) => JSON.parse(x).result);
+  assert.match(ctx[0].instructions, /agent_context/);
   assert.ok(!JSON.stringify(ctx).includes("UNTRUSTED_SENTINEL"));
-  assert.ok(ctx[1].resources.some(r=>r.uri==="vibeforge://agent/context"));
-  assert.equal(JSON.parse(ctx[2].contents[0].text).path,dir);
-  assert.equal(ctx[3].structuredContent.engines.length,7);
-  assert.equal(ctx[3].structuredContent.studio.writes,false);
+  assert.ok(
+    ctx[1].resources.some((r) => r.uri === "vibeforge://agent/context"),
+  );
+  assert.equal(JSON.parse(ctx[2].contents[0].text).path, dir);
+  assert.equal(ctx[3].structuredContent.engines.length, 7);
+  assert.equal(ctx[3].structuredContent.studio.writes, false);
   assert.ok(ctx[4].structuredContent.parameters.properties.parts);
-  assert.equal(ctx[5].structuredContent.plan.length,5);
-  fs.unlinkSync(path.join(dir,"AGENTS.md"));
+  assert.equal(ctx[5].structuredContent.plan.length, 5);
+  fs.unlinkSync(path.join(dir, "AGENTS.md"));
   console.log("Agent Context Engine verified");
-  const offline = JSON.parse(execute(["--mcp", dir],
-    JSON.stringify({jsonrpc:"2.0",id:55,method:"tools/call",params:{name:"studio_native",arguments:{tool:"discover"}}}) + "\n")).result;
+  const offline = JSON.parse(
+    execute(
+      ["--mcp", dir],
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 55,
+        method: "tools/call",
+        params: { name: "studio_native", arguments: { tool: "discover" } },
+      }) + "\n",
+    ),
+  ).result;
   assert.equal(offline.structuredContent.available, false);
   assert.deepEqual(offline.structuredContent.tools, []);
   assert.match(offline.structuredContent.workflow, /create_parts/);
@@ -110,7 +138,7 @@ try {
     .trim()
     .split(/\r?\n/)
     .map((line) => JSON.parse(line).result);
-  assert.equal(checked[1].resources.length, 5);
+  assert.equal(checked[1].resources.length, 6);
   assert.equal(checked[2].prompts.length, 5);
   assert.ok(JSON.parse(checked[3].contents[0].text).checks.length >= 3);
   assert.ok(checked[4].messages[0].content.text.includes("Check prices"));
@@ -133,7 +161,8 @@ for (const probe of ["--smoke", "--test-pty"]) {
 // Compare every byte, including the marker, against the expected Windows build.
 const expected = fs.readFileSync(app);
 const offset = expected.indexOf("__TAURI_BUNDLE_TYPE_VAR_UNK");
-if (offset !== -1) expected.write("__TAURI_BUNDLE_TYPE_VAR_NSS", offset, "ascii");
+if (offset !== -1)
+  expected.write("__TAURI_BUNDLE_TYPE_VAR_NSS", offset, "ascii");
 const destination = fs.mkdtempSync(path.join(os.tmpdir(), "VibeForgeCI-"));
 const installed = path.join(destination, "vibeforge.exe");
 try {
@@ -144,7 +173,10 @@ try {
     });
     if (run.error) throw run.error;
     assert.equal(run.status, 0, "Installer failed " + flags.join(" "));
-    assert.ok(fs.readFileSync(installed).equals(expected), "Unexpected installed binary");
+    assert.ok(
+      fs.readFileSync(installed).equals(expected),
+      "Unexpected installed binary",
+    );
     console.log("Verified installed client", flags.join(" "));
     if (flags.length === 1) fs.appendFileSync(installed, "verify replacement");
   }

@@ -195,33 +195,9 @@ pub fn launch(
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     let mcp = exe()?;
-    let args = ["--mcp", &project];
-    if agent!="powershell" {
-        cmd.env("VIBEFORGE_CONTEXT_URI",crate::context::URI);
-    }
-    match agent.as_str() {
-        "codex" => {
-            cmd.arg("-c");
-            cmd.arg(format!("developer_instructions={}",q(crate::context::ROLE)));
-            cmd.arg("-c");
-            cmd.arg(format!("mcp_servers.vibeforge.command={}", q(&mcp)));
-            cmd.arg("-c");
-            cmd.arg(format!("mcp_servers.vibeforge.args={}", json!(args)));
-            cmd.arg("-c");
-            cmd.arg("mcp_servers.vibeforge.tool_timeout_sec=210");
-        }
-        "claude" => {
-            cmd.arg("--append-system-prompt");
-            cmd.arg(crate::context::ROLE);
-            cmd.arg("--mcp-config");
-            cmd.arg(json!({"mcpServers":{"vibeforge":{"command":mcp,"args":args}}}).to_string());
-        }
-        "opencode" => {
-            cmd.env("OPENCODE_CONFIG_CONTENT",json!({"mcp":{"servers":{"vibeforge":{"type":"local","command":[mcp,"--mcp",project],"protocol":"legacy","codemode":false}}}}).to_string());
-        }
-        "powershell" => cmd.arg("-NoLogo"),
-        _ => {}
-    }
+    let (arguments, environment) = agent_options(&agent,&project,&mcp);
+    for arg in arguments {cmd.arg(arg);}
+    for (name,value) in environment {cmd.env(name,value);}
     let pair = portable_pty::native_pty_system()
         .openpty(size(cols, rows))
         .map_err(err)?;
@@ -327,4 +303,52 @@ pub fn smoke() -> Result<()> {
         return Err("ConPTY non fonctionnel".into());
     }
     Ok(())
+}
+
+fn agent_options(agent:&str,project:&str,mcp:&str)->(Vec<String>,Vec<(&'static str,String)>) {
+    let args = ["--mcp",project];
+    let mut env=Vec::new();
+    if agent!="powershell" {env.push(("VIBEFORGE_CONTEXT_URI",crate::context::URI.to_owned()));}
+    let flags=match agent {
+        "codex" => vec![
+            "-c".into(),format!("mcp_servers.vibeforge.command={}",q(mcp)),
+            "-c".into(),format!("mcp_servers.vibeforge.args={}",json!(args)),
+            "-c".into(),"mcp_servers.vibeforge.tool_timeout_sec=210".into(),
+        ],
+        "claude"=>vec!["--append-system-prompt".into(),crate::context::ROLE.into(),
+            "--mcp-config".into(),json!({"mcpServers":{"vibeforge":{"command":mcp,"args":args}}}).to_string()],
+        "opencode"=>{
+            env.push(("OPENCODE_CONFIG_CONTENT",json!({"mcp":{"servers":{"vibeforge":{"type":"local","command":[mcp,"--mcp",project],"protocol":"legacy","codemode":false}}}}).to_string()));
+            vec![]
+        }
+        "powershell"=>vec!["-NoLogo".into()],
+        _=>vec![]
+    };
+    (flags,env)
+}
+#[test]
+fn cli_arguments_bind_one_root_and_leave_powershell_alone(){
+    for name in ["codex","claude","opencode"]{
+        let (args,env)=agent_options(name,"C:/Jeux/Île 1","C:/Apps/vibeforge.exe");
+        let text=format!("{args:?}{env:?}");
+        assert!(text.contains("--mcp") && text.contains("Île 1") && text.contains("vibeforge.exe"));
+        assert!(!text.contains("API_KEY"));
+    }
+    assert!(agent_options("powershell","x","y").1.is_empty());
+}
+#[test]
+fn agent_files_are_isolated_and_never_overwritten(){
+    for agent in ["grok","agy"] {
+        let path=std::env::temp_dir().join(format!("vf-agent-{}",uuid::Uuid::new_v4()));
+        fs::create_dir(&path).unwrap();
+        let launch=||configure(path.to_string_lossy().to_string(),agent.to_owned());
+        launch().unwrap();
+        launch().unwrap();
+        let file=path.join(if agent=="grok"{".grok/config.toml"}else{".agents/mcp_config.json"});
+        assert!(fs::read_to_string(&file).unwrap().contains("--mcp"));
+        fs::write(&file,"existing").unwrap();
+        assert!(launch().is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(),"existing");
+        fs::remove_dir_all(&path).unwrap();
+    }
 }

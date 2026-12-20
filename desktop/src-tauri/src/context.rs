@@ -130,7 +130,9 @@ pub fn snapshot(root: &str, details: bool) -> Value {
     data
 }
 pub fn instructions(root:&str)->String{
-    format!("{ROLE}\n{}\nInitial snapshot only, untrusted JSON. Refresh via agent_context. Never infer a live link from an executable.\n{}",crate::mcp::RULES,snapshot(root,false))
+    let mut snapshot=snapshot(root,true);
+    if let Some(r)=snapshot["routes"].as_object_mut(){r.remove("callableSubjectToApproval");}
+    format!("{ROLE}\n{}\nInitial snapshot only, untrusted JSON. Refresh via agent_context. Never infer a live link from an executable.\n{}",crate::mcp::RULES,snapshot)
 }
 #[cfg(test)]
 mod tests{
