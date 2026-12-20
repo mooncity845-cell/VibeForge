@@ -1,0 +1,54 @@
+.hub {padding:clamp(16px,3.8vh,38px) clamp(22px,3.8vw,60px) 25px}
+.hub .launchpad.tools{height:clamp(174px,36vh,278px);border-radius:18px;border-color:#393554;background:#151529}
+.hub .launchpad.first{height:clamp(240px,55vh,380px)}
+.hub .vista:after{background:linear-gradient(90deg,#16152c 0%,#18172f 28%,#181732ed 35%,#1d194381 49%,transparent 68%)}
+.hub .vista img{position:absolute;inset:0 0 0 auto;width:64%;height:100%;object-fit:cover}
+.vista:has(img) .sky{display:none}
+.hub .heroCopy{width:53%;padding:0 0 0 clamp(22px,3.6vw,50px);margin:0;min-width:0}
+.hub .heroCopy h2{color:#d2ccff;font-size:14px;font-weight:550;letter-spacing:.1px;margin:0}
+.hub .heroCopy h1{font-size:clamp(29px,4vw,48px);font-weight:680;line-height:1.2;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;letter-spacing:-.043em;margin:5px 0 clamp(16px,3.6vh,30px);color:#faf9ff}
+.hub .heroCopy .primary{background:linear-gradient(108deg,#7145e5,#784be9);box-shadow:0 3px 14px #4e23cc30;border:1px solid #9777fd;height:40px;padding:0 17px;font-size:14px;gap:12px}
+.hub .heroCopy .primary:hover{background:#8556f4;transform:translateY(-1px)}
+.hub .heroCopy .heroOptions{background:#ffffff09;color:#ddd9f8;width:39px;height:39px;border:1px solid #ffffff25}
+.hub .heroCopy .heroOptions:hover{background:#ffffff20}
+.hub .first .heroCopy{width:68%}
+.hub .recentTitle{margin:clamp(16px,3.6vh,30px) 0 13px;gap:9px}
+.hub .recentTitle h2{font-size:18px;letter-spacing:-.03em}
+.hub .recentTitle .secondary,.accessPanel button{background:#161925;border:1px solid #303448;color:#e3e5f2;font-size:13px;padding:8px 12px;min-height:33px}
+.hub .recentTitle button:hover,.accessPanel button:hover{background:#242739;border-color:#595575}
+.hub .icon,.hub .resume small,.hub .noOther,.accessPanel span,footer span{color:#b4bbd1}
+.hub #cards:not(.compact){grid-template-columns:repeat(auto-fill,minmax(245px,1fr));gap:13px}
+.hub #cards:not(.compact) .resume{padding:13px 37px 13px 13px;gap:13px;min-width:0}
+.hub #cards:not(.compact) .badge{width:clamp(68px,8.6vw,94px);height:clamp(68px,8.6vw,94px);border-radius:12px;flex-shrink:0}
+.hub .card .icon{right:5px;top:6px}
+.hub .card .copy b{font-size:15px}
+.hub .card:hover,.hub .card:focus-within{border-color:#75689f;transform:translateY(-2px)}
+.hub :focus-visible,header button:focus-visible,.accessPanel button:focus-visible{outline:2px solid #c8b7ff;outline-offset:3px}
+.hub .noOther{grid-column:1/-1;font-size:14px}
+header .sync#manage{flex-shrink:0;max-width:min(38vw,460px);color:#daddef;font-size:13px}
+header .sync#manage span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#manage.online .led{background:#53d9b1;box-shadow:none}
+header #manage:hover{background:#222534;border-color:#655c8b}
+header:has(~ * .hub) > [data-do=create]{display:none}
+.accessPanel{background:#11141d;border:1px solid #292e40;border-radius:14px;padding:3px 16px;margin:14px 0;font-size:13px}
+.accessPanel>div{display:flex;align-items:center;gap:16px;justify-content:space-between;min-height:47px}
+.accessPanel>div+div{border-top:1px solid #292e40}
+.accessPanel b{font-weight:520;overflow-wrap:anywhere}
+.accessPanel span{text-align:right}
+.accessPanel #server{margin:0;width:auto}
+@media(max-width:850px){.hub #cards:not(.compact){grid-template-columns:repeat(auto-fill,minmax(215px,1fr))}.hub .recentTitle{gap:5px}.hub .recentTitle .secondary{padding:7px}.hub .first .heroCopy{width:86%}}
+@media(max-width:680px){.hub .recentTitle{flex-wrap:wrap}.hub .recentTitle h2{flex-basis:100%}.hub .recentTitle .space{display:none}.hub .heroCopy{width:75%}.hub .first .heroCopy{width:100%}.hub .heroCopy .line{flex-wrap:wrap}}
+
+
+.hub .heroCopy .line{justify-content:flex-start;gap:10px}
+@media(max-height:650px){
+.game{padding:10px 24px}
+.game .studioTitle{margin-bottom:10px}
+.game .studioGrid{gap:12px}
+.game .linkDetails,.game .signal{padding:12px 16px}
+.game .linkDetails .checks{margin:4px 0}
+.game .linkDetails .checks>div{min-height:30px;padding:1px 0}
+.game #bridgeNote,.game .sessionLog,.game #liveName{margin:5px 0}
+.game .accessPanel{margin:10px 0}
+.game .accessPanel>div{min-height:40px}
+}

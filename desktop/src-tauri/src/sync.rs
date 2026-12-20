@@ -207,6 +207,7 @@ fn native_window(details: &Value) -> Option<&str> {
 }
 impl State {
     fn selected_action(&self, d:&Value)->bool {
+        if d["title"]=="playtest" && !self.grants.iter().any(|g|g=="logs") { return false; }
         let group = match (d["action"].as_str(),d["title"].as_str()) {
             (Some("studio"),Some("create_parts"|"create_animation"|"create_vfx"|"create_ui"|"create_sound"|"create_road"|"create_building"))=>"build",
             (Some("studio"),Some("create_script"|"sync_script"))=>"scripts",
@@ -1128,6 +1129,8 @@ mod tests {
         state.lock().unwrap().set_autonomy(true);
         let request =
             json!({"action":"native","title":"playtest","target":"A","args":{"studio_id":"A"}});
+        assert!(!state.lock().unwrap().selected_action(&request));
+        state.lock().unwrap().grants.push("logs".into());
         for remember in [false, true] {
             let copy = state.clone();
             let req = request.clone();

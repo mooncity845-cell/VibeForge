@@ -16,6 +16,8 @@ import "./style.css";
 import "./orbit.css";
 import { sky } from "./constellation.js";
 import "./indigo.css";
+import "./home.css";
+import { sceneName, studioLabel, homeList, openedLabel } from "./home.js";
 import { Pause, Play } from "lucide";
 import "@xterm/xterm/css/xterm.css";
 import { Terminal } from "@xterm/xterm";
@@ -163,7 +165,7 @@ let installation = {},
 $("#app").innerHTML = `<header>
 <button class="brand" data-do="home" title="VibeForge · Accueil">${logo} VibeForge</button><div class="tabs"></div>${btn("create", "Plus", "Nouveau projet")}
 <span class="space"></span><button class="search" data-do="find">${icon("Search", 14)} Aller à… <kbd>Ctrl K</kbd></button>
-<button id="autoBadge" hidden title="Désactiver l’autonomie et revenir aux validations manuelles" data-do="manual">${icon("Sparkles", 14)} IA auto · Arrêter</button><button class="sync" data-page="game"><i class="led"></i><span>Détection…</span></button>${btn("settings", "Settings2", "Paramètres")}<button class="account" id="account" data-do="account"></button></header>
+<button id="autoBadge" hidden title="Désactiver l’autonomie et revenir aux validations manuelles" data-do="manual">${icon("Sparkles", 14)} IA auto · Arrêter</button><button id="manage" class="sync" data-page="game"><i class="led"></i><span>Détection…</span></button>${btn("settings", "Settings2", "Paramètres")}<button class="account" id="account" data-do="account"></button></header>
 <nav class="line" hidden><span id="sessionCount"></span><div class="switch">${Object.entries(
   views,
 )
@@ -242,6 +244,7 @@ const activeFor = (p) =>
 const keyOf = (p) => p.toLowerCase().replaceAll("/", "\\").replace(/\\+$/, "");
 const prefs = saved("covers") || {};
 const pins = new Set(saved("pins") || []);
+let opened = saved("opened19") || {};
 let compact = !!saved("compact");
 const projectList = () =>
   [...new Set([...recent, ...projects])].sort(
@@ -544,16 +547,13 @@ function home() {
   $("#other").innerHTML = `<div class="hub">
     <section class="launchpad tools">
       <div class="vista">${sky()}</div>
-      <div class="heroCopy">
-        <div class="overline"><i></i> ESPACE DE CRÉATION</div>
-        <h1>Donne vie à<br><span>ton univers.</span></h1>
-        <p>Crée ton jeu Roblox avec ton agent IA.</p>
-        <div class="line"><button class="primary" data-do="create">${icon("Plus", 18)} Nouveau projet</button><button class="secondary" data-do="open">${icon("FolderOpen", 17)} Ouvrir un dossier</button></div>
-      </div>
+      <div class="heroCopy"></div>
       <button class="motion icon"></button>
     </section>
-    <div class="banner line"><div class="tile">${icon("Box", 22)}</div><div class="copy"><small>Roblox Studio</small><b id="bannerTitle"></b><p id="bannerInfo"></p></div><span class="space"></span><button class="secondary" data-page="game" id="manage"></button></div>
-    <div class="line recentTitle"><h2>Projets récents</h2><small id="recentTotal"></small><span class="space"></span>${btn("refresh", "RefreshCw", "Actualiser")}<button class="icon" data-do="view" id="view"></button></div>
+    <div class="line recentTitle tools"><h2>Projets récents</h2><span class="space"></span>
+      <button class="secondary" data-do="create">${icon("Plus",16)} Nouveau projet</button>
+      <button class="secondary" data-do="open">${icon("FolderOpen",16)} Ouvrir un dossier</button>
+      ${btn("refresh","RefreshCw","Actualiser")}<button class="icon" data-do="view" id="view"></button></div>
     <div id="cards"></div></div>`;
   const panel = $(".launchpad"),
     motion = $(".motion");
@@ -592,22 +592,49 @@ function home() {
 }
 function cards() {
   const list = projectList();
-  $("#recentTotal").textContent = list.length || "";
-  $("#view").hidden = !list.length;
+  const { featured, others } = homeList(recent, list);
+  const last = list[featured];
+  const grid = $("#cards");
+  const key = JSON.stringify([compact, list.map(p=>[p, prefs[p], pins.has(p), activeFor(p), projects.includes(p), opened[p]]), featured]);
+  if (grid.rendered === key) return;
+  grid.rendered = key;
+  $(".heroCopy").innerHTML = last ? `
+    <h2>Reprendre mon projet</h2>
+    <h1 title="${esc(last)}">${esc(basename(last))}</h1>
+    <div class="line"><button class="primary" data-recent="${featured}">Reprendre le projet ${icon("ArrowRight",17)}</button>
+    <button class="icon heroOptions" data-edit="${featured}" title="Personnaliser le projet" aria-label="Options de ${esc(basename(last))}">${icon("Ellipsis",18)}</button></div>` :
+    `<h1>Mon premier projet</h1><div class="line"><button class="primary" data-do="create">${icon("Plus",17)} Créer mon premier projet</button><button class="secondary" data-do="open">${icon("FolderOpen",16)} Ouvrir un dossier</button></div>`;
+  $(".recentTitle").hidden = !last;
+  $(".launchpad").classList.toggle("first", !last);
+  $(".vista img")?.remove();
+  $(".motion").hidden = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (last) {
+    const cover = new Image();
+    cover.alt = "";
+    cover.onload = () => {
+      if (!grid.isConnected || grid.rendered !== key) return;
+      $(".vista").append(cover);
+      $(".motion").hidden = true;
+    };
+    invoke("project_image", {project:last}).catch(()=>null).then(src=>{
+      const fallback = art[prefs[last]]?.[2];
+      if(src || fallback) cover.src = src || fallback;
+    });
+  }
+  $("#view").hidden = !others.length;
   $("#view").title = compact ? "Vue grille" : "Vue liste";
   $("#view").setAttribute("aria-label", $("#view").title);
   $("#view").innerHTML = icon(compact ? "LayoutGrid" : "List");
   $("#cards").classList.toggle("compact", compact);
   $("#cards").innerHTML =
-    list
-      .map((p, i) => {
+    others
+      .map(({p, i}, order) => {
         const count = activeFor(p);
-        return `<div class="card" style="--order:${Math.min(i, 8)}"><button class="resume" data-recent="${i}" title="${esc(p)}">${badge(p)}<span class="copy"><b>${esc(basename(p))} ${pins.has(p) ? icon("Pin", 12) : ""}</b><small class="${count ? "online" : ""}">${count ? count + (count === 1 ? " session active" : " sessions actives") : projects.includes(p) ? "Onglet ouvert" : "Projet local"}</small></span><small class="location">${esc(p)}</small></button><button data-edit="${i}" class="icon" title="Personnaliser le projet" aria-label="Options de ${esc(basename(p))}">${icon("Ellipsis", 18)}</button></div>`;
+        return `<div class="card" style="--order:${Math.min(order, 8)}"><button class="resume" data-recent="${i}" title="${esc(p)}">${badge(p)}<span class="copy"><b>${esc(basename(p))} ${pins.has(p) ? icon("Pin", 12) : ""}</b><small class="${count ? "online" : ""}">${count ? count + (count === 1 ? " session active" : " sessions actives") : openedLabel(opened[p]) || (projects.includes(p) ? "Onglet ouvert" : "Projet local")}</small></span><small class="location">${esc(p)}</small></button><button data-edit="${i}" class="icon" title="Personnaliser le projet" aria-label="Options de ${esc(basename(p))}">${icon("Ellipsis", 18)}</button></div>`;
       })
       .join("") ||
-    `<div class="blank"><button class="emptyaction" data-do="open" aria-label="Ouvrir un dossier">${icon("FolderOpen", 28)}</button><div><h2>Aucun projet récent</h2><p>Les projets que tu ouvres sur ce PC apparaîtront ici.</p></div></div>`;
+    (last ? '<p class="noOther">Tes autres projets apparaîtront ici.</p>' : "");
 }
-
 async function closeTab(p, forget = false) {
   if (activeFor(p))
     return notice("Ferme d’abord les terminaux actifs de ce projet.");
@@ -624,6 +651,8 @@ async function closeTab(p, forget = false) {
   projects = projects.filter((x) => x !== p);
   if (forget) {
     pins.delete(p);
+    delete opened[p];
+    save("opened19", opened);
     delete prefs[p];
     save("pins", [...pins]);
     save("covers", prefs);
@@ -694,6 +723,9 @@ async function switchProject(path, fast = false) {
   project = p;
   recent = [p, ...recent.filter((x) => x !== p)].slice(0, 32);
   save("recent4", recent);
+  opened[p] = Date.now();
+  opened = Object.fromEntries(recent.filter(x=>opened[x]).map(x=>[x,opened[x]]));
+  save("opened19", opened);
   maxId = "";
   activeAsset = null;
   await go(
@@ -781,7 +813,7 @@ function connectionInfo() {
     ];
   if (live)
     return [
-      connected.studio || "Studio connecté",
+      sceneName(connected),
       writes
         ? connected.autonomous
           ? "Seules les actions que tu as cochées sont automatiques."
@@ -869,20 +901,6 @@ function sceneChoices() {
 function showState() {
   const { connected: live, running } = connected;
   const [title, info] = connectionInfo();
-  if ($("#bannerTitle")) {
-    $(".banner .copy small").textContent = live
-      ? "Scène connectée"
-      : "Roblox Studio";
-    $("#bannerTitle").textContent = title;
-    $("#bannerInfo").textContent = info;
-    $("#manage").textContent =
-      connected.windows?.length > 1
-        ? "Choisir la scène"
-        : running
-          ? "Gérer la connexion"
-          : "Connexion";
-    $(".banner").classList.toggle("live", !!live);
-  }
   if ($("#termState")) {
     const t = connected.terminal;
     $("#termState").textContent = terminalText();
@@ -1774,21 +1792,8 @@ function updateStatus() {
   confirmPending();
   const live = connected.connected,
     running = connected.running;
-  const label = live
-    ? connected.writes
-      ? "Studio connecté"
-      : "Lecture seule"
-    : serverError
-      ? "Connexion indisponible"
-      : running
-        ? connected.windows?.length > 1
-          ? "Choisir la scène"
-          : installation.terminalOnly && connected.terminal?.tools
-            ? "Terminal actif"
-            : "En attente de Studio"
-        : studioOpen
-          ? "Studio détecté"
-          : "Roblox Studio";
+  const label = studioLabel(connected, serverError);
+  $("#manage").title = "Roblox Studio · " + label + " · Réglages de connexion";
   $("#autoBadge").hidden = !(running && connected.autonomous);
   const sync = $(".sync");
   $(".sync span").textContent = label;
@@ -1811,6 +1816,13 @@ function updateStatus() {
     $("#liveLabel").textContent = title;
     $("#liveName").textContent = info;
     sceneChoices();
+    const writes = live && connected.writes === true;
+    const syncMode = writes && project ? connected.liveSync ?? vault.live(project,connected.session) : "off";
+    $("#readAccess").textContent = live ? "Lecture de " + sceneName(connected) + " active" : "Lecture inactive";
+    $("#writeAccess").textContent = "Modification de la scène " + (writes ? "autorisée" : "désactivée");
+    $("#writeHelp").textContent = live ? "Plugins → VibeForge → " + (writes ? "Revenir en lecture seule" : "Autoriser les modifications") : "Connecte une scène dans Studio";
+    $("#scriptAccess").textContent = "Synchronisation des scripts " + (syncMode === "synced" ? "active" : syncMode==="watching" ? "en attente" : "désactivée");
+    $("#liveSettings").textContent = project ? "Régler Live Sync" : "Ouvrir un projet";
     $("#detected").textContent =
       live || studioOpen || connected.windows?.length
         ? "Ouvert"
@@ -1858,10 +1870,10 @@ async function poll() {
       mcpNote = "";
     }
     if (connected.running) void wakeTerminal();
-    if (before && !connected.connected && !modal.open)
+    if (page !== "home" && before && !connected.connected && !modal.open)
       notice("Studio déconnecté · reconnexion automatique en attente");
     if (!before && connected.connected && !modal.open) {
-      notice("Scène connectée · " + connected.studio);
+      if (page !== "home") notice("Scène connectée · " + sceneName(connected));
       if (page === "connect" && !approval.open) await go("agents");
     }
     updateStatus();
@@ -1877,12 +1889,16 @@ async function poll() {
 function game() {
   $("#other").innerHTML =
     `<div class="game"><div class="studioTitle line"><button class="icon" data-do="return" title="Retour">${icon("ArrowRight", 19)}</button><strong>Roblox Studio</strong><span class="space"></span><button data-section="studio">${icon("Settings2", 15)} Paramètres</button></div><div class="studioGrid"><div class="signal" data-link="idle"><div class="linkArt"><div class="sender">${logo}</div><div class="transit"><i></i><i></i><i></i></div><div id="statusOrb">${icon("Box", 32)}</div></div><h1 id="liveLabel"></h1><p id="liveName"></p>
- <div id="sceneChoices" hidden></div><button id="server" class="secondary"></button></div><section class="linkDetails"><h2>Connexion locale</h2><div class="checks">
+ <div id="sceneChoices" hidden></div></div><section class="linkDetails"><h2>Connexion locale</h2><div class="checks">
  <div>${icon("Gamepad2")} Roblox Studio <span id="detected"></span></div>
  <div>${icon("Prompt")} Terminal Studio <span id="termState"></span><button id="termRetry" class="icon" aria-label="Vérifier le terminal">${icon("RefreshCw", 14)}</button></div>
  <div>${icon("Layers")} Plugin VibeForge <span id="pluginInfo"></span><button class="icon" title="Vérifier le plugin" data-do="repair">${icon("RefreshCw", 14)}</button></div>
  <div>${icon("Radio")} Serveur local <span id="bridge"></span></div>
- </div><p id="bridgeNote"></p><details class="sessionLog"><summary>Journal de connexion</summary><pre id="termLog"></pre></details></section></div><div id="actions" class="line"><button class="secondary" data-inspect="inspect_scene">${icon("Layers")} Lire la scène</button><button class="secondary" data-inspect="audit_scene">${icon("Check")} Vérifier les objets</button><button class="secondary" data-inspect="studio_output">Erreurs Studio</button></div><pre id="report" hidden></pre><p class="caution">Tous les agents ouverts partagent la scène connectée.</p></div>`;
+ </div><p id="bridgeNote"></p><details class="sessionLog"><summary>Journal de connexion</summary><pre id="termLog"></pre></details></section></div><div class="accessPanel">
+    <div><b id="readAccess"></b><button id="server" class="secondary"></button></div>
+    <div><b id="writeAccess"></b><span id="writeHelp"></span></div>
+    <div><b id="scriptAccess"></b><button id="liveSettings" class="secondary" data-page="versions"></button></div>
+    </div><div id="actions" class="line"><button class="secondary" data-inspect="inspect_scene">${icon("Layers")} Lire la scène</button><button class="secondary" data-inspect="audit_scene">${icon("Check")} Vérifier les objets</button><button class="secondary" data-inspect="studio_output">Erreurs Studio</button></div><pre id="report" hidden></pre><p class="caution">Tous les agents ouverts partagent la scène connectée.</p></div>`;
   updateStatus();
   poll().catch(notice);
   $("#termRetry").onclick = () => wakeTerminal(true);
@@ -2178,7 +2194,7 @@ async function boot() {
       await go("home");
       await poll();
       const mounted =
-        !!$("#cards") && !!$("#manage") && !!$(".tools [data-do=create]");
+        !!$("#cards") && !!$("#manage") && !!$(".heroCopy [data-do=create],.heroCopy [data-recent]");
       await go("setup");
       const ready =
         mounted &&

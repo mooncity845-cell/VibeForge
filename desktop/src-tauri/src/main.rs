@@ -271,6 +271,7 @@ fn main() {
             test_studio_mcp,
             create_project,
             check_project,
+            project_image,
             assets,
             read_asset,
             folder,
@@ -308,6 +309,31 @@ async fn test_studio_mcp() -> VfResult<usize> {
 #[tauri::command]
 async fn create_project(parent: String, name: String) -> VfResult<String> {
     setup::create(&parent, &name)
+}
+#[tauri::command]
+async fn project_image(project: String) -> VfResult<Option<String>> {
+    use base64::prelude::{Engine, BASE64_STANDARD};
+    use std::io::Read;
+    tauri::async_runtime::spawn_blocking(move || -> VfResult<Option<String>> {
+        let root = engine::project(&project)?;
+        const LIMIT: u64 = 2 * 1024 * 1024;
+        for stem in ["cover","thumbnail","screenshot"] {
+            for ext in ["png","jpg","jpeg","webp"] {
+                let file = root.join(format!("{stem}.{ext}"));
+                let Ok(meta) = file.symlink_metadata() else {continue};
+                if !meta.is_file() || meta.len() > LIMIT || !file.canonicalize().is_ok_and(|p| p.starts_with(&root)) {continue}
+                let Ok(f) = std::fs::File::open(file) else {continue};
+                let mut buf = Vec::new();
+                if f.take(LIMIT+1).read_to_end(&mut buf).is_err() || buf.len() > LIMIT as usize {continue}
+                let mime = if buf.starts_with(b"\x89PNG\r\n\x1a\n") {"png"}
+                    else if buf.starts_with(&[255,216,255]) {"jpeg"}
+                    else if buf.starts_with(b"RIFF") && buf.get(8..12)==Some(b"WEBP") {"webp"}
+                    else {continue};
+                return Ok(Some(format!("data:image/{mime};base64,{}", BASE64_STANDARD.encode(buf))))
+            }
+        }
+        Ok(None)
+    }).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
 async fn check_project(project: String) -> VfResult<()> {
