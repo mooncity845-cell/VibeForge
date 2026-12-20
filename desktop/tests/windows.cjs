@@ -54,10 +54,29 @@ try {
     .split(/\r?\n/)
     .map((x) => JSON.parse(x).result);
   assert.equal(replies.length, requests.length);
-  assert.equal(replies[1].tools.length, 35);
+  assert.equal(replies[1].tools.length, 37);
   assert.match(replies[0].instructions, /RemoteEvent/);
   assert.match(replies[0].instructions, /nativeDetected/);
   assert.match(replies[0].instructions, /Empty selection/);
+  fs.writeFileSync(path.join(dir,"AGENTS.md"),"UNTRUSTED_SENTINEL_DO_NOT_INJECT");
+  const ctxRequests = [
+    ["initialize",{}],["resources/list",{}],["resources/read",{uri:"vibeforge://agent/context"}],
+    ["tools/call",{name:"agent_context",arguments:{details:true}}],
+    ["tools/call",{name:"engine_registry",arguments:{engine:"forge_3d"}}],
+    ["tools/call",{name:"produce_scene",arguments:{scene:"city"}}]
+  ];
+  const ctx = execute(["--mcp",dir],ctxRequests.map(([method,params],id)=>JSON.stringify({jsonrpc:"2.0",method,params,id})).join("\n")+"\n")
+    .trim().split(/\r?\n/).map(x=>JSON.parse(x).result);
+  assert.match(ctx[0].instructions,/agent_context/);
+  assert.ok(!JSON.stringify(ctx).includes("UNTRUSTED_SENTINEL"));
+  assert.ok(ctx[1].resources.some(r=>r.uri==="vibeforge://agent/context"));
+  assert.equal(JSON.parse(ctx[2].contents[0].text).path,dir);
+  assert.equal(ctx[3].structuredContent.engines.length,7);
+  assert.equal(ctx[3].structuredContent.studio.writes,false);
+  assert.ok(ctx[4].structuredContent.parameters.properties.parts);
+  assert.equal(ctx[5].structuredContent.plan.length,5);
+  fs.unlinkSync(path.join(dir,"AGENTS.md"));
+  console.log("Agent Context Engine verified");
   const offline = JSON.parse(execute(["--mcp", dir],
     JSON.stringify({jsonrpc:"2.0",id:55,method:"tools/call",params:{name:"studio_native",arguments:{tool:"discover"}}}) + "\n")).result;
   assert.equal(offline.structuredContent.available, false);

@@ -10,6 +10,7 @@ pub fn run(root: &str, a: Value) -> Result<Value> {
         "miami" => "police",
         "h145" => "h145",
         "coast" => "coast",
+        "city" => "coast police walk rain shower",
         "hospital" => "hospital",
         "hud" => "hud",
         "rescue" => "landing h145 walk rain shower rotor score hud",

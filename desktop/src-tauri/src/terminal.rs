@@ -176,7 +176,7 @@ pub fn launch(
     id: String,
     cols: u16,
     rows: u16,
-) -> Result<()> {
+) -> Result<Value> {
     let mut map = sessions.0.lock().unwrap();
     if map.len() >= 4 || map.contains_key(&id) || uuid::Uuid::parse_str(&id).is_err() {
         return Err("Quatre terminaux maximum ou ID invalide".into());
@@ -184,6 +184,9 @@ pub fn launch(
     let (file, script) =
         find_cli(&agent).ok_or("CLI introuvable. Vérifie le PATH puis relance VibeForge.")?;
     engine::project(&project)?;
+    let warning = if matches!(agent.as_str(),"agy"|"grok") {
+        configure(project.clone(),agent.clone()).err()
+    } else {None};
     let mut cmd = CommandBuilder::new(file);
     if let Some(path) = script {
         cmd.arg(path)
@@ -193,8 +196,13 @@ pub fn launch(
     cmd.env("COLORTERM", "truecolor");
     let mcp = exe()?;
     let args = ["--mcp", &project];
+    if agent!="powershell" {
+        cmd.env("VIBEFORGE_CONTEXT_URI",crate::context::URI);
+    }
     match agent.as_str() {
         "codex" => {
+            cmd.arg("-c");
+            cmd.arg(format!("developer_instructions={}",q(crate::context::ROLE)));
             cmd.arg("-c");
             cmd.arg(format!("mcp_servers.vibeforge.command={}", q(&mcp)));
             cmd.arg("-c");
@@ -204,7 +212,7 @@ pub fn launch(
         }
         "claude" => {
             cmd.arg("--append-system-prompt");
-            cmd.arg(crate::mcp::RULES);
+            cmd.arg(crate::context::ROLE);
             cmd.arg("--mcp-config");
             cmd.arg(json!({"mcpServers":{"vibeforge":{"command":mcp,"args":args}}}).to_string());
         }
@@ -251,7 +259,7 @@ pub fn launch(
         app.state::<Sessions>().0.lock().unwrap().remove(&id);
         let _ = app.emit("terminal-exit", json!({"id":id,"code":status}));
     });
-    Ok(())
+    Ok(json!({"warning":warning}))
 }
 #[tauri::command]
 pub fn input(sessions: tauri::State<Sessions>, id: String, data: String) -> Result<()> {

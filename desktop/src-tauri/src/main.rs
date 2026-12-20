@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod context;
 mod cloud;
 mod engine;
 mod expertise;
@@ -19,17 +20,33 @@ use tauri::{Emitter, Manager};
 type UpdateState = Arc<updates::Updater>;
 type SyncState = Arc<sync::Bridge>;
 #[tauri::command]
+fn workspace(state: tauri::State<SyncState>,project:String,session:String,live:String)->VfResult<()> {
+    state.workspace(&project,&session,&live)
+}
+#[tauri::command]
+fn project_brief(project:String,text:Option<String>)->VfResult<String>{
+    context::brief(&project,text)
+}
+#[tauri::command]
+async fn verify_engines()->VfResult<Value>{
+    tauri::async_runtime::spawn_blocking(context::probe).await.map_err(|e|e.to_string())?
+}
+fn grants(status:&Value)->Vec<String>{
+    serde_json::from_value(status["grants"].clone()).unwrap_or_default()
+}
+#[tauri::command]
 fn starter_kit(project: String) -> VfResult<usize> {
     setup::starter(&project)
 }
 #[tauri::command]
 fn companion(state: tauri::State<SyncState>, enable: bool) -> VfResult<String> {
-    let auto = state.status()["autonomous"] == true;
+    let previous = state.status();
+    let auto = previous["autonomous"] == true;
     let active = state.pause_for_update()?;
     let result = sync::companion(enable);
     if active {
         state.toggle(true)?;
-        state.autonomy(auto)?;
+        state.autonomy(auto,grants(&previous))?;
     }
     result
 }
@@ -46,8 +63,8 @@ fn trust_window(state: tauri::State<SyncState>, id: String) -> VfResult<()> {
     state.trust_window(&id)
 }
 #[tauri::command]
-fn autonomy(state: tauri::State<SyncState>, enabled: bool) -> VfResult<Value> {
-    state.autonomy(enabled)?;
+fn autonomy(state: tauri::State<SyncState>, enabled: bool, actions:Option<Vec<String>>) -> VfResult<Value> {
+    state.autonomy(enabled,actions.unwrap_or_default())?;
     Ok(state.status())
 }
 #[tauri::command]
@@ -55,10 +72,11 @@ fn server(
     state: tauri::State<SyncState>,
     enabled: bool,
     autonomous: Option<bool>,
+    actions: Option<Vec<String>>,
 ) -> VfResult<Value> {
     state.toggle(enabled)?;
     if enabled {
-        state.autonomy(autonomous == Some(true))?;
+        state.autonomy(autonomous == Some(true),actions.unwrap_or_default())?;
     }
     Ok(state.status())
 }
@@ -76,45 +94,7 @@ fn assets(project: String) -> VfResult<Vec<engine::Asset>> {
 }
 #[tauri::command]
 async fn studio_open() -> Option<bool> {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::{
-            Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
-            System::Diagnostics::ToolHelp::*,
-        };
-        // Only return a boolean. No process names or paths leave this function.
-        unsafe {
-            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-            if snap == INVALID_HANDLE_VALUE {
-                return None;
-            }
-            let mut entry = PROCESSENTRY32W::default();
-            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-            let mut next = Process32FirstW(snap, &mut entry);
-            let mut found = false;
-            while next != 0 {
-                let len = entry
-                    .szExeFile
-                    .iter()
-                    .position(|v| *v == 0)
-                    .unwrap_or(entry.szExeFile.len());
-                let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
-                if name.eq_ignore_ascii_case("RobloxStudioBeta.exe")
-                    || name.eq_ignore_ascii_case("RobloxStudio.exe")
-                {
-                    found = true;
-                    break;
-                }
-                next = Process32NextW(snap, &mut entry);
-            }
-            CloseHandle(snap);
-            Some(found)
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        None
-    }
+    setup::studio_open()
 }
 #[tauri::command]
 async fn read_asset(project: String, id: String) -> VfResult<tauri::ipc::Response> {
@@ -197,12 +177,13 @@ fn apply_update(app: tauri::AppHandle, version: String) -> VfResult<()> {
             return Err("Ferme les terminaux ouverts avant de redémarrer.".into());
         }
         let bridge = app.state::<SyncState>();
-        let autonomous = bridge.status()["autonomous"] == true;
+        let previous=bridge.status();
+        let autonomous = previous["autonomous"] == true;
         let was_running = bridge.pause_for_update()?;
         if let Err(e) = app.state::<UpdateState>().launch(&version) {
             if was_running {
                 bridge.toggle(true)?;
-                bridge.autonomy(autonomous)?;
+                bridge.autonomy(autonomous,grants(&previous))?;
             }
             return Err(e);
         }
@@ -264,6 +245,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             check_updates,
             apply_update,
+            workspace, project_brief, verify_engines,
             terminal::detect,
             terminal::launch,
             terminal::input,
@@ -313,6 +295,7 @@ fn runtime() -> Value {
 #[tauri::command]
 async fn studio_install() -> Value {
     let mut info = setup::info();
+    info["pluginInstalled"] = json!(sync::plugin_installed());
     info["terminalOnly"] = json!(sync::terminal_only());
     info
 }

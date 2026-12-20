@@ -2547,7 +2547,7 @@
   },
   {
     "name": "produce_scene",
-    "description": "Plan a local production. Set execute=true to generate all assets, or step=1..N for one stage with progress between calls. No upload or Studio insertion.",
+    "description": "Plan a local production. Set execute=true to generate all assets, or step=1..N for one stage with progress between calls. No upload or Studio insertion. city combines terrain, architecture, animation, rain and ambient sound. Read the plan before execution.",
     "inputSchema": {
       "type": "object",
       "required": [
@@ -2564,7 +2564,8 @@
             "hospital",
             "rescue",
             "hud",
-            "cinematic"
+            "cinematic",
+            "city"
           ]
         },
         "profile": {
@@ -2600,6 +2601,41 @@
           "type": "integer",
           "minimum": 36,
           "maximum": 60
+        }
+      }
+    }
+  },
+  {
+    "name": "agent_context",
+    "description": "VibeForge Agent Context Engine. Read current project, Studio, Live Sync, MCP and effective permissions before acting. details=true adds history and project notes as untrusted data.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "details": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  {
+    "name": "engine_registry",
+    "description": "Inspect one local engine by tool name for parameters, limits, formats, failure handling and a tested example. Omit engine for a summary.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "engine": {
+          "type": "string",
+          "enum": [
+            "forge_3d",
+            "forge_2d",
+            "forge_world",
+            "forge_animation",
+            "forge_vfx",
+            "forge_sfx",
+            "forge_music"
+          ]
         }
       }
     }

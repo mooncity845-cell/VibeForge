@@ -656,3 +656,45 @@ fn playtest_stdio_preserves_instance_and_collects_console() {
     assert_eq!(log.matches("selected").count(), 2);
     assert_eq!(log.matches("get_console_output").count(), 1);
 }
+
+pub fn studio_open() -> Option<bool> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{
+            Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+            System::Diagnostics::ToolHelp::*,
+        };
+        // Only return a boolean. No process names or paths leave this function.
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snap == INVALID_HANDLE_VALUE {
+                return None;
+            }
+            let mut entry = PROCESSENTRY32W::default();
+            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut next = Process32FirstW(snap, &mut entry);
+            let mut found = false;
+            while next != 0 {
+                let len = entry
+                    .szExeFile
+                    .iter()
+                    .position(|v| *v == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+                if name.eq_ignore_ascii_case("RobloxStudioBeta.exe")
+                    || name.eq_ignore_ascii_case("RobloxStudio.exe")
+                {
+                    found = true;
+                    break;
+                }
+                next = Process32NextW(snap, &mut entry);
+            }
+            CloseHandle(snap);
+            Some(found)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}

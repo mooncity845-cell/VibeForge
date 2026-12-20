@@ -92,6 +92,13 @@ pub fn companion(enable: bool) -> Result<String> {
     fs::write(marker, "1").map_err(|e| e.to_string())?;
     Ok("Terminal seul".into())
 }
+pub fn plugin_installed() -> bool {
+    dirs::data_local_dir().is_some_and(|p| {
+        let path=p.join("Roblox/Plugins/VibeForgeSyncV2.rbxmx");
+        path.symlink_metadata().is_ok_and(|m|m.is_file() && m.len()<2_000_000)
+            && fs::read_to_string(path).is_ok_and(|s|s.contains("-- VibeForge Sync 2 managed plugin") && !s.contains("__VF_CLIENT__"))
+    })
+}
 pub fn install() -> Result<String> {
     if terminal_only() {
         return Ok("Terminal seul".into());
@@ -148,6 +155,10 @@ struct State {
     reviews: std::collections::BTreeMap<std::path::PathBuf, Value>,
     pending: Option<Pending>,
     autonomous: bool,
+    grants: Vec<String>,
+    project: Option<PathBuf>,
+    live: String,
+    executing: usize,
     trusted: Option<(String, u64)>,
     auto_count: u64,
     stopped: bool,
@@ -195,8 +206,19 @@ fn native_window(details: &Value) -> Option<&str> {
         .then_some(id)
 }
 impl State {
+    fn selected_action(&self, d:&Value)->bool {
+        let group = match (d["action"].as_str(),d["title"].as_str()) {
+            (Some("studio"),Some("create_parts"|"create_animation"|"create_vfx"|"create_ui"|"create_sound"|"create_road"|"create_building"))=>"build",
+            (Some("studio"),Some("create_script"|"sync_script"))=>"scripts",
+            (Some("studio"),Some("edit_selection"))=>"selection",
+            (Some("native"),Some("studio_output"|"get_console_output"))=>"logs",
+            (Some("native"),Some("list_roblox_studios"|"get_studio_state"|"start_stop_play"|"character_navigation"|"user_keyboard_input"|"user_mouse_input"|"playtest"|"screen_capture"))=>"tests",
+            _=>return false,
+        };
+        self.grants.iter().any(|g|g==group)
+    }
     fn permitted(&self, d: &Value) -> bool {
-        if !self.autonomous || self.stopped {
+        if !self.autonomous || self.stopped || !self.selected_action(d) {
             return false;
         }
         match (d["action"].as_str(), d["title"].as_str()) {
@@ -243,9 +265,12 @@ impl State {
             .filter(|(_, w)| w.last.elapsed() < TIMEOUT)
             .map(|(id, w)| json!({"id":id,"name":w.name,"selected":id==&self.selected}))
             .collect::<Vec<_>>();
-        json!({"autonomous":self.autonomous,"autoCount":self.auto_count,"running":true,"connected":self.connected(),"writes":self.writes&&self.connected(),"studio":self.studio,"session":self.id,"windows":windows,"protocol":if self.connected(){self.protocol}else{0},"pinned":if self.connected(){self.pins}else{0}})
+        json!({"grants":self.grants,"trustedWindow":self.trusted.as_ref().filter(|(_,g)|*g==crate::setup::terminal_generation()).map(|(id,_)|id),
+             "liveSync":if self.connected() && self.writes && !self.live.is_empty(){self.live.as_str()}else{"off"},
+             "autonomous":self.autonomous,"autoCount":self.auto_count,"running":true,"connected":self.connected(),"writes":self.writes&&self.connected(),"studio":self.studio,"session":self.id,"windows":windows,"protocol":if self.connected(){self.protocol}else{0},"pinned":if self.connected(){self.pins}else{0}})
     }
     fn clear(&mut self) {
+        self.live.clear();
         self.trusted = None;
         self.epoch = self.epoch.wrapping_add(1);
         self.jobs.clear();
@@ -390,6 +415,7 @@ impl State {
             .take(100)
             .collect();
         self.writes = data["writes"] == true;
+        if !self.writes {self.live.clear();}
         self.protocol = data["protocol"].as_u64().unwrap_or_default();
         self.pins = data["pins"].as_u64().unwrap_or_default().min(24);
         if self
@@ -467,7 +493,7 @@ fn approve(state: &Mutex<State>, mut details: Value) -> Result<()> {
             st.auto_count = st.auto_count.saturating_add(1);
             return Ok(());
         }
-        if st.autonomous && native_window(&details).is_some() {
+        if st.autonomous && st.selected_action(&details) && native_window(&details).is_some() {
             details["remember"] = json!(true);
             details["generation"] = json!(crate::setup::terminal_generation());
         }
@@ -796,7 +822,24 @@ impl Bridge {
         }
         Ok(board.clone())
     }
-    pub fn autonomy(&self, enabled: bool) -> Result<()> {
+    pub fn workspace(&self, project: &str, session: &str, live: &str) -> Result<()> {
+        let path=if project.is_empty(){None}else{Some(crate::engine::project(project)?)};
+        let guard=self.0.lock().unwrap();
+        let Some(r)=guard.as_ref() else {return Ok(())};
+        let mut st=r.state.lock().unwrap();
+        if path!=st.project {
+            if st.executing!=0 || st.pending.is_some() || st.busy.is_some() || !st.jobs.is_empty(){
+                return Err("Termine la demande Studio avant de changer de projet.".into());
+            }
+            st.project=path;
+            st.trusted=None;
+            st.epoch=st.epoch.wrapping_add(1);
+        }
+        st.live=if st.connected() && st.writes && st.id==session && st.project.is_some()
+            && matches!(live,"watching"|"synced"|"error") {live.to_owned()}else{String::new()};
+        Ok(())
+    }
+    pub fn autonomy(&self, enabled: bool, grants: Vec<String>) -> Result<()> {
         let guard = self.0.lock().unwrap();
         let Some(r) = guard.as_ref() else {
             return Ok(());
@@ -805,6 +848,12 @@ impl Bridge {
         if enabled && st.pending.is_some() {
             return Err("Réponds d’abord à la demande en cours.".into());
         }
+        let allowed = ["build","scripts","selection","logs","tests"];
+        if grants.iter().any(|k|!allowed.contains(&k.as_str())) || (enabled && grants.is_empty()){
+            return Err("Sélectionne les actions autorisées.".into())
+        }
+        if st.grants!=grants {st.set_autonomy(false);}
+        st.grants=if enabled {grants}else{vec![]};
         st.set_autonomy(enabled);
         Ok(())
     }
@@ -947,11 +996,7 @@ impl Bridge {
                             "/tool" if v["name"] == "sync_script" => {
                                 Err("Réservé au suivi du projet".into())
                             }
-                            _ => confirmed(
-                                &st,
-                                v["name"].as_str().unwrap_or(""),
-                                v["arguments"].clone(),
-                            ),
+                            _ => scoped(&st,&v),
                         });
                     let mut response = match result {
                         Ok(data) => json!({"result":data}),
@@ -998,13 +1043,40 @@ impl Bridge {
         confirmed(&state, name, args)
     }
 }
-pub fn remote(name: &str, args: Value) -> Result<Value> {
+fn scoped(state:&Mutex<State>, v:&Value) -> Result<Value>{
+    let name=v["name"].as_str().ok_or("Commande absente")?;
+    let path=crate::engine::project(v["workspace"].as_str().ok_or("Projet requis")?)?;
+    {
+        let mut st=state.lock().unwrap();
+        if st.project.as_ref()!=Some(&path) {
+            if name=="studio_status" {
+                return Ok(json!({"running":true,"projectActive":false,"connected":false,"writes":false,"note":"Open this project in VibeForge before using Studio."}))
+            }
+            return Err("Projet inactif. Ouvre son onglet dans VibeForge.".into())
+        }
+        if name=="studio_status" {
+            let mut view=st.status();
+            view["projectActive"]=json!(true);
+            view["terminal"]=crate::setup::terminal_status();
+            if !st.connected() {
+                view["session"]=Value::Null;
+                view["studio"]=Value::Null;
+            }
+            return Ok(view)
+        }
+        st.executing+=1;
+    }
+    let result=confirmed(state,name,v["arguments"].clone());
+    state.lock().unwrap().executing-=1;
+    result
+}
+pub fn remote_for(root:&str, name: &str, args: Value) -> Result<Value> {
     let keys = credentials()?;
-    let body = json!({"name":name,"arguments":args}).to_string();
+    let body = json!({"workspace":root,"name":name,"arguments":args}).to_string();
     let mut stream =
         TcpStream::connect(("127.0.0.1", PORT)).map_err(|_| "Active le serveur dans VibeForge")?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(195)))
+        .set_read_timeout(Some(if name=="studio_status" {Duration::from_millis(650)} else {Duration::from_secs(195)}))
         .map_err(|e| e.to_string())?;
     write!(stream,"POST /tool HTTP/1.0\r\nHost: 127.0.0.1:{PORT}\r\nX-VibeForge-Token: {}\r\nContent-Length: {}\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n{}",keys[2],body.len(),body).map_err(|e|e.to_string())?;
     let mut data = String::new();
@@ -1034,6 +1106,9 @@ mod tests {
             .unwrap();
         assert!(!st.permitted(&create));
         st.set_autonomy(true);
+        assert!(!st.permitted(&create));
+        st.grants=vec!["build".into(),"tests".into()];
+        assert!(!st.permitted(&json!({"action":"studio","title":"create_script","target":"Île"})));
         assert!(st.permitted(&create));
         for action in ["upload", "read", "other"] {
             assert!(!st.permitted(&json!({"action":action,"title":"create_parts","target":"Île"})));
@@ -1050,6 +1125,7 @@ mod tests {
     #[test]
     fn native_trust_is_explicit_scoped_and_revocable() {
         let state = Arc::new(Mutex::new(State::default()));
+        state.lock().unwrap().grants=vec!["tests".into()];
         state.lock().unwrap().set_autonomy(true);
         let request =
             json!({"action":"native","title":"playtest","target":"A","args":{"studio_id":"A"}});
@@ -1300,4 +1376,27 @@ mod tests {
             .unwrap();
         assert_eq!(waiter.join().unwrap().unwrap(), 42);
     }
+}
+
+#[test]
+fn inactive_workspaces_are_isolated_and_timeouts_clear_live_sync() {
+    let dir=std::env::temp_dir();
+    let state=Mutex::new(State::default());
+    let request=json!({"name":"studio_status","workspace":dir});
+    {
+        let mut st=state.lock().unwrap();
+        st.dispatch(json!({"studio":"Private","id":"abc","writes":true})).unwrap();
+        st.live="synced".into();
+    }
+    let denied=scoped(&state,&request).unwrap();
+    assert_eq!(denied["connected"],false);
+    assert!(!denied.to_string().contains("Private"));
+    assert!(scoped(&state,&json!({"name":"create_parts","workspace":dir})).is_err());
+    state.lock().unwrap().project=Some(fs::canonicalize(dir).unwrap());
+    assert_eq!(scoped(&state,&request).unwrap()["liveSync"],"synced");
+    state.lock().unwrap().seen=Some(Instant::now()-TIMEOUT);
+    let expired=scoped(&state,&request).unwrap();
+    assert_eq!(expired["liveSync"],"off");
+    assert_eq!(expired["writes"],false);
+    assert!(expired["studio"].is_null());
 }
