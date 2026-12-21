@@ -71,6 +71,12 @@ fn gait(a:&mut Value, cfg:&Value)->Result<()> {
     let lift = n(cfg,"lift",0.32,0.,0.85)?;
     let swing = n(cfg,"swing",24.,0.,75.)?;
     let lean = n(cfg,"lean",6.,-15.,35.)?;
+    let thigh=n(cfg,"thigh",1.,0.55,1.6)?;
+    let shin=n(cfg,"shin",1.,0.55,1.6)?;
+    let reach=(thigh+shin)*0.95;
+    if stride*0.5>=reach || (reach*reach-(stride*0.5).powi(2)).sqrt()-lift<=(thigh-shin).abs() {
+        return Err("Pas hors de portée : réduire stride ou lift".into());
+    }
     let mut tracks = vec![];
     for joint in ["LowerTorso","UpperTorso","Head","LeftUpperLeg","LeftLowerLeg",
         "LeftFoot","RightUpperLeg","RightLowerLeg","RightFoot","LeftUpperArm",
@@ -84,17 +90,18 @@ fn gait(a:&mut Value, cfg:&Value)->Result<()> {
             let (sin,cos) = angle.sin_cos();
             let bounce = 0.065*sin*sin;
             let forward = stride * if phase < 0.5 {0.5-2.*phase} else {-0.5*cos};
-            let down = (3.61-(stride*0.5).powi(2)).sqrt()+bounce-lift*sin.min(0.).powi(2);
-            let half = (down.hypot(forward)*0.5).clamp(0.,1.).acos().to_degrees();
-            let hip = forward.atan2(down).to_degrees()+half;
+            let down = (reach*reach-(stride*0.5).powi(2)).sqrt()+bounce-lift*sin.min(0.).powi(2);
+            let bend=((down*down+forward*forward-thigh*thigh-shin*shin)/(2.*thigh*shin)).clamp(-1.,1.).acos();
+            let hip=(forward.atan2(down)+(shin*bend.sin()).atan2(thigh+shin*bend.cos())).to_degrees();
+            let knee=bend.to_degrees();
             let mut p = [0.;3];
             let rot = match joint {
                 "LowerTorso" => {p=[-0.045*sin,bounce-0.04,0.];[0.,5.*cos,2.*sin]},
                 "UpperTorso" => [-lean,-10.*cos,-3.*sin],
                 "Head" => [lean*0.7,5.*cos,sin],
                 j if j.ends_with("UpperLeg") => [hip,0.,0.],
-                j if j.ends_with("LowerLeg") => [-2.*half,0.,0.],
-                j if j.ends_with("Foot") => [2.*half-hip,0.,0.],
+                j if j.ends_with("LowerLeg") => [-knee,0.,0.],
+                j if j.ends_with("Foot") => [knee-hip,0.,0.],
                 j if j.ends_with("UpperArm") => [-swing*cos,0.,if right {5.} else {-5.}],
                 _ => [12.+swing*0.45*(1.-cos),0.,0.],
             };

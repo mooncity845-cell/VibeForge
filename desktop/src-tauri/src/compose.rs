@@ -67,7 +67,7 @@ pub(super) fn layout(a: &Value, w: f32, h: f32) -> Result<Value> {
         if !toggle.is_empty() && (kind != "button" || toggle == name) {
             return Err("Seul un bouton peut cibler un autre calque".into());
         }
-        let gradient = if e.get("gradient").is_some() {
+        let mut gradient = if e.get("gradient").is_some() {
             Some(rgb(e, "gradient", [1.; 3])?)
         } else {
             None
@@ -87,10 +87,26 @@ pub(super) fn layout(a: &Value, w: f32, h: f32) -> Result<Value> {
             0.2126 * r + 0.7152 * g + 0.0722 * b
         };
         let end = gradient.unwrap_or([1.; 3]);
-        let dark = (luminance(std::array::from_fn(|i| end[i] * channels[i])) + 0.05) / 0.05;
+        let mut dark = (luminance(std::array::from_fn(|i| end[i] * channels[i])) + 0.05) / 0.05;
         let light = 1.05 / (luminance(channels) + 0.05);
         if kind == "button" && dark.max(light) < 4.5 {
-            adjustments.push(json!({"name":name,"verifyContrast":true}));
+            if a["autoContrast"]==true {
+                // Raise the darker end just enough for black text to remain readable.
+                let mut lo=0.;
+                let mut hi=1.;
+                let lighten=|t:f32| end.map(|x|x+(1.-x)*t);
+                let ratio=|g:V| (luminance(std::array::from_fn(|i|g[i]*channels[i]))+0.05)/0.05;
+                for _ in 0..14 {
+                    let t=(lo+hi)*0.5;
+                    if ratio(lighten(t))<4.55 {lo=t;} else {hi=t;}
+                }
+                let adjusted=lighten(hi);
+                dark=ratio(adjusted);
+                gradient=Some(adjusted);
+                adjustments.push(json!({"name":name,"contrastCorrected":true,"minContrast":dark}));
+            } else {
+                adjustments.push(json!({"name":name,"verifyContrast":true}));
+            }
         }
         out.push(json!({"font":font_face,"transition":n(e,"transition",0.,0.,1.)?,"toggle":toggle,"hidden":e["hidden"]==true,"name":name,"type":kind,"align":align,"rotation":n(e,"rotation",0.,-180.,180.)?,"color":color,"x":x,"y":y,"w":width,"h":height,"fontSize":font,"autoFit":auto,"outline":n(e,"outline",0.,0.,8.)?,"gradient":gradient,"gradientAngle":n(e,"gradientAngle",90.,-360.,360.)?,"textColor":if dark>light{"#000000"}else{"#FFFFFF"},"textStroke":n(e,"textStroke",0.,0.,1.)?,"radius":n(e,"radius",0.,0.,100.)?,"text":s(e,"text","").chars().take(120).collect::<String>(),"value":n(e,"value",1.,0.,1.)?}))
     }
@@ -560,7 +576,15 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
         let curve = n(v, "pitchCurve", 1., 0.1, 6.)?;
         let mut phase = 0f32;
         // Independent, phase-continuous partials for struck strings and resonating objects.
-        let modes: [(f32, f32, f32); 6] = if wave == "impact" {
+        let hardness=n(v,"hardness",0.5,0.,1.)?;
+        let modes: [(f32, f32, f32); 6] = if wave=="impact" && v.get("resonance").is_some() {
+            match s(v,"resonance","") {
+                "wood"=>[(1.,0.6,8.),(1.82,0.28,12.),(2.77,0.17,18.),(4.23,0.13,30.),(5.3,0.08,36.),(7.1,0.04,48.)],
+                "metal"=>[(1.,0.47,1.3),(1.003,0.18,1.6),(2.71,0.22,2.4),(4.13,0.17,3.8),(5.92,0.12,6.),(8.81,0.08,9.)],
+                "glass"=>[(1.,0.45,2.),(2.32,0.27,2.8),(2.34,0.16,4.2),(3.96,0.15,3.1),(6.1,0.1,5.5),(9.5,0.06,9.)],
+                _=>return Err("Résonance inconnue".into()),
+            }
+        } else if wave == "impact" {
             [
                 (1., 0.48, 5.),
                 (1.47, 0.2, 8.),
@@ -580,13 +604,21 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
             ]
         };
         let mut phases = [0f32; 6];
-        let mut string = vec![0f32; ((sr as f32 / hz).round() as usize).max(2)];
-        if wave == "pluck" {
-            for x in &mut string {
-                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                *x = seed as f32 / u32::MAX as f32 * 2. - 1.;
+        // Fractional Karplus-Strong delay with a half-sample loss filter.
+        // Size for the lowest pitch, including downward vibrato.
+        let mut string=Vec::new();
+        if wave=="pluck" {
+            let period=sr as f32/hz.min(end)*2f32.powf(cents/1200.);
+            let mut last=0.;
+            for _ in 0..period.ceil() as usize+4 {
+                seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                last+=(seed as f32/u32::MAX as f32*2.-1.-last)*(0.25+0.75*hardness);
+                string.push(last);
             }
+            let dc=string.iter().sum::<f32>()/string.len() as f32;
+            for x in &mut string {*x-=dc;}
         }
+        let mut string_last=0.;
         let harmonics = (sr as f32 * 0.45 / hz.max(end)).min(8.) as usize;
         let base = (start * sr as f32) as usize;
         let length = (len * sr as f32) as usize;
@@ -612,7 +644,7 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
             let y = match wave {
                 "impact" | "piano" => {
                     seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                    let knock = if wave == "impact" { 0.42 } else { 0.055 };
+                    let knock = if wave == "impact" { 0.42 } else { 0.055 }*(0.2+1.6*hardness);
                     let mut sum =
                         (seed as f32 / u32::MAX as f32 * 2. - 1.) * knock * (-155. * t).exp();
                     for (p, (ratio, weight, damping)) in phases.iter_mut().zip(modes) {
@@ -621,7 +653,7 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
                         let rolloff = ((0.5 - freq) * 20.).clamp(0., 1.);
                         if rolloff > 0. {
                             sum += (*p * std::f32::consts::TAU).sin()
-                                * weight
+                                * weight * (1.+(hardness-0.5)*(ratio-1.).clamp(0.,2.)*0.8)
                                 * rolloff
                                 * (-damping * t).exp();
                         }
@@ -636,9 +668,13 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
                         + (phase * std::f32::consts::TAU * 3.).sin() * 0.23 * (-5. * t).exp()
                 }
                 "pluck" => {
-                    let k = i % string.len();
-                    let raw = string[k];
-                    string[k] = (raw + string[(k + 1) % string.len()]) * 0.498;
+                    let period=(step.recip()-0.5).clamp(1.,(string.len()-2) as f32);
+                    let write=i%string.len();
+                    let read=(write+string.len()-period.floor() as usize)%string.len();
+                    let prev=(read+string.len()-1)%string.len();
+                    let raw=string[read]+period.fract()*(string[prev]-string[read]);
+                    string[write]=(raw+string_last)*0.498;
+                    string_last=raw;
                     raw
                 }
                 "brass" => {
@@ -982,4 +1018,19 @@ fn midi_and_loop() {
     assert_eq!(&files[0].1[..4], b"MThd");
     assert_eq!(&w[44..48], &w[w.len() - 4..]);
     assert!(meta["qc"]["rms"].as_f64().unwrap() > 0.);
+}
+
+#[test]
+fn contrast_and_resonance_are_measured(){
+    let frame=layout(&json!({"autoContrast":true,"elements":[{"type":"button","color":"#EEEEEE","gradient":[0.05,0.05,0.05]}]}),640.,360.).unwrap();
+    assert!(frame["adjustments"][0]["minContrast"].as_f64().unwrap()>=4.5);
+    let sound=|r|audio(&json!({"duration":0.4,"layers":[{"wave":"impact","resonance":r}]}),false).unwrap().0;
+    assert_ne!(sound("wood"),sound("metal"));
+    assert_ne!(sound("metal"),sound("glass"));
+}
+#[test]
+fn pluck_responds_to_fractional_pitch(){
+    let note=|hz|audio(&json!({"duration":0.3,"layers":[{"wave":"pluck","frequency":hz}]}),false).unwrap().0;
+    assert_ne!(note(1200),note(1210));
+    assert_eq!(note(1200),note(1200));
 }

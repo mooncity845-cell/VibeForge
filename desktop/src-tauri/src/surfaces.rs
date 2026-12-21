@@ -58,9 +58,18 @@ fn tile(material: &str) -> Result<[Vec<u8>; 3]> {
         }
     }
     let mut packed = Vec::with_capacity(pixels.len() * 3);
-    for &l in &pixels {
-        let metal = if material == "weathered" { l } else { 255 };
-        packed.extend([255, 255 - (l / 3), metal]);
+    for (i,&l) in pixels.iter().enumerate() {
+        let (x,y)=(i%128,i/128);
+        let mean=(at(x+127,y)+at(x+1,y)+at(x,y+127)+at(x,y+1))*0.25;
+        let recess=((mean-at(x,y))*2.).clamp(0.,0.55);
+        let occlusion=(255.*(1.-recess)) as u8;
+        let metal=if material=="weathered" {l.saturating_sub((recess*200.) as u8)}else{255};
+        let rough=match material {
+            "wet"|"steel"|"aluminium"=>165.,
+            "stone"|"concrete"|"asphalt"|"fabric"=>236.,
+            _=>208.,
+        };
+        packed.extend([occlusion,(rough+recess*92.+(220.-l as f32)*0.35).clamp(0.,255.) as u8,metal]);
     }
     Ok([
         encode(&pixels, png::ColorType::Grayscale)?,
@@ -111,6 +120,7 @@ pub(super) fn embed(doc: &mut Value, buf: &mut Vec<u8>) -> Result<usize> {
         };
         doc["materials"][i]["pbrMetallicRoughness"]["metallicRoughnessTexture"] =
             json!({"index":id+2});
+        doc["materials"][i]["occlusionTexture"]=json!({"index":id+2,"strength":0.68});
         doc["materials"][i]["normalTexture"] = json!({"index":id+1});
         doc["materials"][i]["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index":id});
     }

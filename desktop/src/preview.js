@@ -1,3 +1,4 @@
+import { measureView } from "./vision.js";
 import { poseAt } from "./catalog.js";
 const node = (host, tag, cls) => {
   const n = document.createElement(tag);
@@ -278,6 +279,15 @@ function particles(host, p) {
                   0.5 *
                   (first.size * (1 - u) + (last?.size ?? p.endSize) * u),
               );
+        if(smoke && radius>1){
+          const x=canvas.width/2+s.x*scale;
+          const y=canvas.height*(rain?0:spread>1.8?0.5:0.7)-s.y*scale;
+          const gradient=ctx.createRadialGradient(x,y,0,x,y,radius);
+          gradient.addColorStop(0,ctx.fillStyle);
+          gradient.addColorStop(0.52,"rgba("+color.join(",")+",0.55)");
+          gradient.addColorStop(1,"rgba("+color.join(",")+",0)");
+          ctx.fillStyle=gradient;
+        }
         ctx.beginPath();
         ctx.ellipse(
           canvas.width / 2 + s.x * scale,
@@ -500,7 +510,16 @@ async function scene(host, a, bytes, views) {
   let raf;
   if (views) {
     grid.visible = false;
-    world.background = new T.Color(0x252a34);
+    world.background = null;
+    const capture=document.createElement("canvas");
+    capture.width=640;
+    capture.height=448;
+    const pixels=capture.getContext("2d",{willReadFrequently:true});
+    const read=()=>{
+      pixels.clearRect(0,0,640,448);
+      pixels.drawImage(renderer.domElement,0,0);
+      return measureView(pixels.getImageData(0,0,640,448).data,640,448);
+    };
     renderer.setPixelRatio(1);
     renderer.setSize(640, 448, false);
     camera.aspect = 640 / 448;
@@ -541,11 +560,24 @@ async function scene(host, a, bytes, views) {
       camera.far = Math.max(camera.far, distance + half.length() + 10);
       camera.updateProjectionMatrix();
       paint();
-      const png = renderer.domElement.toDataURL("image/png");
+      let stats=read();
+      // One corrective framing pass. Never modify the model to hide an issue.
+      if(stats.flags.includes("touches frame")){
+        camera.position.copy(focus).addScaledVector(axis,Math.max(0.1,distance*1.25));
+        camera.far=Math.max(camera.far,distance*1.25+half.length()+10);
+        camera.updateProjectionMatrix();
+        paint();
+        stats={...read(),reframed:true};
+      }
+      pixels.globalCompositeOperation="destination-over";
+      pixels.fillStyle="#252a34";
+      pixels.fillRect(0,0,640,448);
+      pixels.globalCompositeOperation="source-over";
+      const png = capture.toDataURL("image/png");
       if (!png.startsWith("data:image/png;base64,"))
         throw Error("Capture WebGL indisponible");
       views.push(
-        { type: "text", text: label + (mixer && t ? " · mid-animation" : "") },
+        { type: "text", text: label + (mixer && t ? " · mid-animation" : "") + " • " + JSON.stringify(stats) },
         { type: "image", mimeType: "image/png", data: png.split(",")[1] },
       );
     }

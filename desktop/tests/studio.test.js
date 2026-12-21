@@ -352,3 +352,20 @@ test("VFX field installs only fixed client code and clamps custom particle budge
   assert(behavior.values.count==36 and behavior.values.bounce==0.95 and behavior.values.pulse==4)
   assert(string.find(behavior.Source,"workspace:Raycast") and not string.find(behavior.Source,"BAD_INPUT"))
 `));
+
+test("Heartbeat sample reports real intervals and releases its listener",()=>simulate(`
+  local cb,clock,stopped=nil,0,false
+  local os={clock=function()return clock end}
+  local task={wait=function(dt)clock+=dt;cb(clock<0.24 and 0.016 or 0.042)end}
+  local RunService={IsEdit=function()return true end,Heartbeat={Connect=function(_,fn)
+    cb=fn
+    return {Disconnect=function() stopped=true end}
+  end}}
+  ${plugin.slice(plugin.indexOf("local function frameStats("),plugin.indexOf("handlers.studio_quality="))}
+  local t=frameStats(5)
+  assert(stopped and not t.partial and t.samples==5 and t.mode=="edit")
+  assert(t.over33ms==1 and t.p95Ms==42)
+  task.wait=function(dt)clock+=dt end
+  local missed=frameStats(10)
+  assert(missed.partial and missed.samples==0 and missed.meanMs==nil)
+`));

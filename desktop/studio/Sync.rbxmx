@@ -1281,11 +1281,40 @@ track:Play()
     behavior.Parent=target
     return {path=behavior:GetFullName(),kind=a.kind,playbackVerified=false}
 end
+-- Measure the active Studio process only. Exclude paused/invalid samples.
+local function frameStats(requested)
+    local target=math.clamp(math.floor(tonumber(requested) or 30),5,90)
+    local t0=os.clock()
+    local samples={}
+    local mode=RunService:IsEdit() and "edit" or "play"
+    local total,slow=0,0
+    local connection=RunService.Heartbeat:Connect(function(dt)
+        if #samples>=target or dt<=0 or dt~=dt then return end
+        local ms=1000*dt
+        total+=ms
+        if ms>1000/30 then slow+=1 end
+        table.insert(samples,ms)
+    end)
+    repeat task.wait(0.05) until #samples>=target or os.clock()-t0>=2.5
+    connection:Disconnect()
+    table.sort(samples)
+    local n=#samples
+    local current=RunService:IsEdit() and "edit" or "play"
+    local data={mode=mode,requested=target,samples=n,partial=n<target or mode~=current,
+        source="Studio Heartbeat",over33ms=slow}
+    if n>0 and mode==current then
+        data.meanMs=total/n
+        data.p95Ms=samples[math.ceil(0.95*n)]
+        data.maxMs=samples[n]
+    end
+    return data
+end
 handlers.studio_quality=function(a)
     local root=workspace:FindFirstChild("VibeForge")
     local report={geometry=audit(root),clockTime=game:GetService("Lighting").ClockTime,
         camera=context().camera,session=studioId,doors=0,sounds={},parts=0,meshParts=0,
         note="Mesures de scène. Passage réel, écoute et performances mobiles à contrôler en jeu."}
+    if a.sampleFrames then report.timing=frameStats(a.sampleFrames) end
     if root then
         for i,obj in ipairs(root:GetDescendants()) do
             if i>10000 then report.partial=true break end

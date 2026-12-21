@@ -105,6 +105,10 @@ pub fn run(root:&str,args:&Value)->Result<Value>{
             }
             "2d"=>{
                 let notes=list_adjustments(meta);
+                if notes.iter().any(|e|e["verifyContrast"]==true) && input.get("autoContrast").is_none() {
+                    input["autoContrast"]=json!(true);
+                    action=Some("improve gradient contrast");
+                }
                 if input["autoFit"]!=true && input.get("elements").is_some(){
                     let mut probe=input.clone();
                     probe["autoFit"]=json!(true);

@@ -966,6 +966,12 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 16
+              },
+              "smoothAngle": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 89,
+                "description": "Crease angle in degrees. 0 flat. Curved primitives default to 52."
               }
             },
             "required": [
@@ -1281,6 +1287,10 @@
           },
           "additionalProperties": false,
           "required": []
+        },
+        "horizonShade": {
+          "type": "boolean",
+          "description": "Sample terrain horizons for ambient shading (default true)."
         }
       },
       "required": [],
@@ -1557,6 +1567,10 @@
           },
           "minItems": 1,
           "maxItems": 24
+        },
+        "autoContrast": {
+          "type": "boolean",
+          "description": "Lift dark gradient stops where button text contrast drops below 4.5."
         }
       },
       "required": [],
@@ -1763,6 +1777,16 @@
               "type": "number",
               "minimum": 0,
               "maximum": 75
+            },
+            "thigh": {
+              "type": "number",
+              "minimum": 0.55,
+              "maximum": 1.6
+            },
+            "shin": {
+              "type": "number",
+              "minimum": 0.55,
+              "maximum": 1.6
             }
           },
           "additionalProperties": false,
@@ -2326,6 +2350,21 @@
                 "type": "number",
                 "minimum": -1,
                 "maximum": 1
+              },
+              "hardness": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "Strike or pick brightness for impact, piano and pluck."
+              },
+              "resonance": {
+                "type": "string",
+                "enum": [
+                  "wood",
+                  "glass",
+                  "metal"
+                ],
+                "description": "Modal response for impact voices."
               }
             },
             "required": [
@@ -2627,6 +2666,21 @@
                 "type": "number",
                 "minimum": -1,
                 "maximum": 1
+              },
+              "hardness": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "Strike or pick brightness for impact, piano and pluck."
+              },
+              "resonance": {
+                "type": "string",
+                "enum": [
+                  "wood",
+                  "glass",
+                  "metal"
+                ],
+                "description": "Modal response for impact voices."
               }
             },
             "required": [
@@ -3009,7 +3063,7 @@
   },
   {
     "name": "preview_model",
-    "description": "Return three local rendered images of a generated GLB, including the moving pose when present. Requires active project and VibeForge server. Inspect images, correct and regenerate if needed.",
+    "description": "Return three local rendered images of a generated GLB, including the moving pose when present. Requires active project and VibeForge server. Inspect images, correct and regenerate if needed. Local image metrics include silhouette coverage percent, margins, luminance and review flags.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3347,6 +3401,12 @@
           },
           "minItems": 3,
           "maxItems": 3
+        },
+        "sampleFrames": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 90,
+          "description": "Measure local Heartbeat intervals for at most 2.5 seconds. Check timing.mode and partial. Not mobile or GPU FPS."
         }
       },
       "required": []

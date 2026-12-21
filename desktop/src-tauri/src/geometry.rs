@@ -86,7 +86,7 @@ impl Scene {
                         lo[k] = lo[k].min(p[k]);
                         hi[k] = hi[k].max(p[k]);
                     }
-                    let (u, v) = if name == "terrain" || n[1].abs() > 0.65 {
+                    let (u, v) = if (name == "terrain" && kind=="stone") || n[1].abs() > 0.65 {
                         (p[0], p[2])
                     } else if n[0].abs() > n[2].abs() {
                         (p[2], -p[1])
@@ -549,10 +549,12 @@ pub(super) fn compose(a: &Value) -> Result<(Vec<u8>, Value)> {
         if budget > 60000 {
             return Err("Plus de 60 000 triangles, réduire les répétitions ou segments".into());
         }
+        let angle=n(p,"smoothAngle",if matches!(shape,"sphere"|"cylinder"|"lathe"|"tube"|"loft"){52.}else{0.},0.,89.)?;
+        if angle>0. { smooth_faces(&mut m,angle); }
         let mut lo = [f32::INFINITY; 3];
         let mut hi = [f32::NEG_INFINITY; 3];
         for i in 0..count {
-            for t in m.p.chunks_exact(9) {
+            for (tri,t) in m.p.chunks_exact(9).enumerate() {
                 let v = |k: usize| {
                     let mut v = turn([t[k], t[k + 1], t[k + 2]], rot);
                     v = transform(std::array::from_fn(|j| v[j] + pos[j]));
@@ -570,7 +572,15 @@ pub(super) fn compose(a: &Value) -> Result<(Vec<u8>, Value)> {
                         }
                     }
                 }
-                scene.0[owner * SURFACES.len() + mat].tri(a, b, z, c)
+                let dst=&mut scene.0[owner * SURFACES.len() + mat];
+                let begin=dst.normal.len();
+                dst.tri(a,b,z,c);
+                if angle>0. && dst.normal.len()==begin+9 {
+                    for (dst,src) in dst.normal[begin..].chunks_exact_mut(3).zip(m.normal[tri*9..].chunks_exact(3)){
+                        let [x,y,z]=turn([src[0],src[1],src[2]],rot);
+                        dst.copy_from_slice(&[x*cos+z*sin,y,z*cos-x*sin]);
+                    }
+                }
             }
         }
         bounds.push(json!({"name":clean_name(p,shape),"min":lo,"max":hi,"repeat":count,"step":step,"pivot":pivot,"hinge":owner,"collision":p["collision"]!=false&&shape!="opening"&&mat!=2&&mat!=4}));
@@ -1080,6 +1090,23 @@ pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
             );
             let stone = blend(land, rock, (0.91 - normals[i][1]) / 0.25);
             let shade = (0.71 + 0.23 * moisture + 0.19 * grain).clamp(0.55, 1.);
+            // Approximate sky visibility by the highest horizon in eight directions.
+            let (x,z)=((i%stride) as i32,(i/stride) as i32);
+            let mut shade=shade;
+            if a["horizonShade"]!=false {
+                let mut occlusion=0.;
+                for (dx,dz) in [(-1,0),(1,0),(0,1),(0,-1),(-1,-1),(-1,1),(1,-1),(1,1)] {
+                    let mut slope=0f32;
+                    let step=(dx as f32*w).hypot(dz as f32*d)/r as f32;
+                    for k in [1,2,4,8,16] {
+                        let (u,v)=(x+k*dx,z+k*dz);
+                        if u<0 || v<0 || u>r as i32 || v>r as i32 {break;}
+                        slope=slope.max((heights[v as usize*stride+u as usize]-y)*h/(k as f32*step));
+                    }
+                    occlusion+=slope/slope.hypot(1.);
+                }
+                shade*=1.-0.45*occlusion/8.;
+            }
             blend(stone, [0.028, 0.12, 0.14], (water - y) / 0.18).map(|c| c * shade)
         })
         .collect();
@@ -1365,5 +1392,47 @@ mod tests {
         }
         assert_eq!(count, meta["triangles"].as_u64().unwrap() * 3);
         assert!(glb.len() < (count as usize) * 33);
+    }
+}
+
+// Angle-weighted normals. Accumulate by position within one source part,
+// never across separate objects. Cap the fan for pathological imported data.
+fn smooth_faces(m:&mut Mesh,angle:f32) {
+    let mut groups=std::collections::HashMap::<[i64;3],Vec<usize>>::new();
+    let point=|i:usize|->[f32;3]{std::array::from_fn(|k|m.p[3*i+k])};
+    let dot=|a:V,b:V|a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+    let mut weight=Vec::with_capacity(m.p.len()/3);
+    for i in 0..m.p.len()/3 {
+        let p=point(i);
+        groups.entry(p.map(|v|(v*100000.).round() as i64)).or_default().push(i);
+        let a=sub(point(i/3*3+(i+1)%3),p);
+        let b=sub(point(i/3*3+(i+2)%3),p);
+        weight.push((dot(a,b)/(dot(a,a)*dot(b,b)).sqrt().max(1e-14)).clamp(-1.,1.).acos());
+    }
+    let limit=angle.to_radians().cos();
+    let normals=m.normal.clone();
+    let face=|i:usize|->[f32;3]{std::array::from_fn(|k|normals[i*3+k])};
+    for fan in groups.values().filter(|v|v.len()>1 && v.len()<=128) {
+        for &i in fan {
+            let mut v=[0.;3];
+            for &j in fan {
+                if dot(face(i),face(j))>=limit {
+                    for k in 0..3 {v[k]+=weight[j]*normals[3*j+k];}
+                }
+            }
+            let len=dot(v,v).sqrt();
+            if len>1e-6 {m.normal[3*i..3*i+3].copy_from_slice(&v.map(|x|x/len));}
+        }
+    }
+}
+
+#[test]
+fn smooth_preserves_caps_and_joins_curved_walls(){
+    let mut m=Mesh::default();
+    m.lathe(&[(-0.5,0.),(-0.5,0.5),(0.5,0.5),(0.5,0.)],16,[1.;3]);
+    smooth_faces(&mut m,52.);
+    for (p,n) in m.p.chunks_exact(3).zip(m.normal.chunks_exact(3)) {
+        if n[1].abs()>0.5 {assert!((n[1].abs()-1.).abs()<0.0001);}
+        else {assert!(p[0]*n[0]+p[2]*n[2]>0.4999);}
     }
 }

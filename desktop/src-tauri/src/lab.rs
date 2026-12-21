@@ -103,6 +103,7 @@ pub fn scenario(
         std::thread::sleep(std::time::Duration::from_millis(
             step["waitMs"].as_u64().unwrap_or(0),
         ));
+        let started=std::time::Instant::now();
         let out = match send(tool, args) {
             Ok(r) => r,
             Err(e) => {
@@ -111,6 +112,7 @@ pub fn scenario(
                 break;
             }
         };
+        let elapsed_ms=started.elapsed().as_millis();
         let mut evidence = String::new();
         let before = images.len();
         if let Some(blocks) = out["content"].as_array() {
@@ -160,7 +162,7 @@ pub fn scenario(
         } else {
             "observed"
         };
-        records.push(json!({"tool":tool,"status":status,"expect":wanted,"reject":forbidden,"diagnostics":warnings,"excerpt":evidence.chars().take(1800).collect::<String>(),"truncated":evidence.chars().count()>1800}));
+        records.push(json!({"tool":tool,"callMs":elapsed_ms,"status":status,"expect":wanted,"reject":forbidden,"diagnostics":warnings,"excerpt":evidence.chars().take(1800).collect::<String>(),"truncated":evidence.chars().count()>1800}));
     }
     let verdict = if failed {
         "FAIL"
