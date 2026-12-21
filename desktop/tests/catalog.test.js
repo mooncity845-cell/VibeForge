@@ -12,7 +12,7 @@ test("Every generator has a matching MCP tool and no manual generation controls"
   const tools = JSON.parse(
     readFileSync(new URL("../src-tauri/src/tools.json", import.meta.url)),
   );
-  assert.equal(new Set(tools.map((t) => t.name)).size, 42);
+  assert.equal(new Set(tools.map((t) => t.name)).size, 43);
   for (const [id, m] of Object.entries(modes)) {
     assert.ok(tools.some((t) => t.name === "forge_" + id));
   }

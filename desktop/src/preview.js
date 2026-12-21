@@ -29,6 +29,8 @@ function screen(host, p) {
       borderRadius:
         (100 * (item.radius ?? (type === "button" ? 8 : 0))) / p.width + "cqw",
     });
+    if (type === "stroke")
+      n.style.transform="translate(-50%, -50%) rotate("+item.rotation+"deg)";
     if (type === "label") n.style.color = color;
     else if (type === "bar")
       n.style.background =
@@ -142,7 +144,9 @@ function particles(host, p) {
   let raf,
     last = performance.now(),
     origin = last;
-  const layers = (p.emitters || [p])
+  const field = p.field;
+  const dots = field ? Array.from({length: field.count},(_,i)=>({age:-i*field.life/field.count})) : [];
+  const layers = (p.emitters || (field ? [] : [p]))
     .slice(0, 6)
     .map((layer) => ({ p: layer, carry: 0, cloud: [] }));
   const pArea = Number(p.area) || 0;
@@ -161,6 +165,35 @@ function particles(host, p) {
     const dt = Math.max(0, Math.min(0.075, (now - last) / 1000));
     last = now;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // Local collision preview approximates the nearest surface with a plane.
+    // In Studio the client casts against the actual scene.
+    if (field) {
+      ctx.save();
+      const f=field, floor=canvas.height*0.87;
+      const scale=Math.min(canvas.width,canvas.height)/Math.max(14,Math.abs(f.velocity[0])*f.life*1.6,
+        Math.abs(f.velocity[1])*Math.min(f.life,Math.abs(f.velocity[1])/Math.max(1,f.gravity))+6);
+      ctx.fillStyle="rgb("+f.color.map(x=>Math.round(x*255)).join(",")+")";
+      ctx.shadowColor=ctx.fillStyle;
+      ctx.shadowBlur=f.pulse*(3+2*Math.sin((now-origin)*0.005));
+      dots.forEach((s,i)=>{
+        s.age+=dt;
+        if(s.age<0)return;
+        if(s.x==null||s.age>=f.life){
+          const angle=(i+f.seed)*2.39996;
+          Object.assign(s,{x:0,y:2,age:0,vx:f.velocity[0]+Math.cos(angle)*f.jitter,
+            vy:f.velocity[1]+Math.sin(angle)*f.jitter});
+        }
+        s.vx+=dt*f.turbulence*Math.sin(i+now/640)*0.5;
+        s.vy-=dt*f.gravity;
+        s.x+=dt*s.vx;s.y+=dt*s.vy;
+        if(s.y<f.radius){s.y=f.radius;s.vy=Math.abs(s.vy)*f.bounce;}
+        ctx.globalAlpha=1-(s.age/f.life)**2;
+        ctx.beginPath();
+        ctx.arc(canvas.width*0.5+s.x*scale,floor-s.y*scale,Math.max(1,scale*f.radius),0,Math.PI*2);
+        ctx.fill();
+      });
+      ctx.restore();
+    }
     for (const layer of layers) {
       const { p, cloud } = layer,
         magic = p.preset === "magic",

@@ -338,3 +338,17 @@ test("A repeated build key returns the existing model without a new instance", (
   assert(r.id=="s/9" and r.status=="existing" and r.created==false)
   assert(not pcall(handlers.create_parts,{key="bad key",parts={{}}}))
 `));
+
+test("VFX field installs only fixed client code and clamps custom particle budgets",()=>simulate(`
+  local Enum={RunContext={Client="client"}}
+  local behavior={values={}}
+  function behavior:SetAttribute(key,v) self.values[key]=v end
+  local Instance={new=function(k) assert(k=="Script") return behavior end}
+  local vec,color=function(x)return x end,function(x)return x end
+  ${plugin.slice(plugin.indexOf("local function field(p,f)"),plugin.indexOf("handlers.create_vfx="))}
+  local anchor={}
+  field(anchor,{count=500,bounce=2,radius=-1,pulse=9,color={1,0,0},velocity={1,2,3},Source="BAD_INPUT"})
+  assert(behavior.Parent==anchor and behavior.RunContext=="client")
+  assert(behavior.values.count==36 and behavior.values.bounce==0.95 and behavior.values.pulse==4)
+  assert(string.find(behavior.Source,"workspace:Raycast") and not string.find(behavior.Source,"BAD_INPUT"))
+`));

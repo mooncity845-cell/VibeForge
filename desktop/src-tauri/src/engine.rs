@@ -274,6 +274,8 @@ impl Mesh {
         }
     }
 }
+#[path = "procedural.rs"]
+mod procedural;
 #[path = "creative.rs"]
 mod creative;
 #[path = "geometry.rs"]
@@ -449,6 +451,7 @@ fn mesh(a: &Value, terrain: bool) -> Result<(Vec<u8>, Value)> {
 #[path = "compose.rs"]
 mod compose;
 fn ui(a: &Value) -> Result<Value> {
+    if a.get("paths").is_some(){return procedural::vector_ui(a);}
     let preset = s(a, "preset", "hud");
     let title = clean_name(a, "Interface VibeForge");
     let (w, h) = (
@@ -497,6 +500,7 @@ fn animation(a: &Value) -> Result<Value> {
     if a.get("tracks").is_some() {
         return compose::animate(a, rig, duration);
     }
+    if a.get("follow").is_some(){return Err("follow nécessite tracks ou gait".into());}
     let preset = s(a, "preset", "wave");
     if !["wave", "walk", "idle"].contains(&preset) {
         return Err("Animation inconnue".into());
@@ -566,6 +570,7 @@ fn wav(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
     if a.get(if music { "notes" } else { "layers" }).is_some() {
         return compose::audio(a, music);
     }
+    if !music && a.get("acoustics").is_some(){return Err("acoustics nécessite des layers".into());}
     let preset = s(a, "preset", if music { "ambient" } else { "impact" });
     if music && !["ambient", "arcade", "tension"].contains(&preset)
         || !music && !["impact", "click", "laser", "wind"].contains(&preset)
@@ -682,7 +687,25 @@ pub fn preflight(kind:&str, a:&Value) -> Result<()> {
     }
     if errors.is_empty(){Ok(())}else{Err(errors.into_iter().take(16).collect::<Vec<_>>().join("\n"))}
 }
+#[path="refine.rs"]
+pub mod refine;
+
+struct Render {
+    name: String,
+    ext: &'static str,
+    bytes: Vec<u8>,
+    data: Value,
+    extras: outputs::Extras,
+}
+impl Render {
+    fn save(self, path:&str, kind:&str)->Result<Asset>{
+        write_asset(&asset_dir(path)?,kind,self.name,self.ext,self.bytes,self.data,self.extras)
+    }
+}
 pub fn generate(path: &str, kind: &str, a: Value) -> Result<Asset> {
+    render(kind,a)?.save(path,kind)
+}
+fn render(kind:&str,a:Value)->Result<Render>{
     if !a.is_object() {
         return Err("Arguments JSON objet requis".into());
     }
@@ -713,6 +736,7 @@ pub fn generate(path: &str, kind: &str, a: Value) -> Result<Asset> {
             let v = match kind {
                 "2d" => ui(&a)?,
                 "animation" => animation(&a)?,
+                "vfx" if a.get("field").is_some() => procedural::field(&a)?,
                 "vfx" if a.get("emitters").is_some() => compose::effects(&a)?,
                 _ => vfx(&a)?,
             };
@@ -726,8 +750,7 @@ pub fn generate(path: &str, kind: &str, a: Value) -> Result<Asset> {
     };
     let mut data = data;
     let extras = outputs::check(kind, &bytes, &a, &mut data)?;
-    let root = asset_dir(path)?;
-    write_asset(&root, kind, name, ext, bytes, data, extras)
+    Ok(Render{name,ext,bytes,data,extras})
 }
 #[cfg(test)]
 mod tests {

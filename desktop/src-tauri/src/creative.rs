@@ -162,9 +162,20 @@ fn harmony(a:&mut Value, cfg:&Value)->Result<()> {
         return Err(format!("Durée imposée par les mesures : {duration} s. Omettre duration."));
     }
     let energy=n(cfg,"energy",0.6,0.,1.)?;
+    let dynamics=cfg.get("dynamics").map(|v|v.as_array().filter(|x|x.len()==bars.len())
+        .ok_or("dynamics : une intensité par mesure")).transpose()?;
+    let lead=s(cfg,"lead","off");
+    if !matches!(lead,"off"|"fm"|"bell"|"piano"|"pluck"|"brass"){return Err("Instrument mélodique inconnu".into());}
+    let mut state=whole(a,"seed",124,0,100000)? as u32;
+    let mut rand=||{state=state.wrapping_mul(1664525).wrapping_add(1013904223);state as f32/u32::MAX as f32};
+    let mut melody=tonic+19;
     let mut previous=[tonic+5,tonic+9,tonic+12,tonic+16];
     let mut notes=vec![];
     for (bar,d) in bars.iter().enumerate() {
+        let energy=match dynamics {
+            Some(levels)=>levels[bar].as_f64().filter(|x|(0.0..=1.0).contains(x)).ok_or("Intensité de 0 à 1")? as f32,
+            None=>energy,
+        };
         let degree=d.as_u64().filter(|v|(1..=7).contains(v)).ok_or("Degrés entiers de 1 à 7")? as usize-1;
         let base=bar*4;
         let pitch=|i:usize|tonic+scale[i%7]+12*(i/7) as i32;
@@ -179,6 +190,32 @@ fn harmony(a:&mut Value, cfg:&Value)->Result<()> {
             }
         }
         previous=chord;
+        if lead!="off" {
+            // Resolve strong beats on chord tones, connect them with nearby scale notes.
+            // Use a separate deterministic stream so timbre changes do not rewrite pitches.
+            for beat in 0..4 {
+                let target=melody+(rand()*10.-5.).round() as i32;
+                let key=(0usize..21).filter(|&i| beat%2==1 || [0,2,4,6].contains(&((i+7-degree)%7)))
+                    .map(pitch).filter(|x| *x>=tonic+12 && *x<=tonic+31)
+                    .min_by_key(|x|(x-target).abs()+if *x==melody {3}else{0}).unwrap();
+                melody=if bar+1==bars.len() && beat==3 {pitch(degree)+12} else {key};
+                notes.push(json!({"start":base+beat,"midi":melody,"wave":lead,
+                    "gain":0.12+0.19*energy,"attack":0.028,"vibrato":6,
+                    "length":0.76+0.18*rand(),"release":0.09,"pan":0.12}));
+            }
+        }
+        if cfg["percussion"]==true {
+            for step in 0..8 {
+                if energy<0.25 && step%4!=0 || energy<0.65 && step%2==1 {continue;}
+                let kick=step%4==0;
+                let snare=step%4==2;
+                notes.push(json!({"start":base as f32+0.5*step as f32,
+                    "midi":if kick{36}else if snare{38}else{42},"wave":if kick{"sine"}else{"noise"},
+                    "endFrequency":if kick{35}else{1550},"length":if kick{0.44}else{0.18},
+                    "attack":0.002,"decay":if kick{14}else{42},"drum":true,
+                    "gain":energy*if kick{0.48}else if snare{0.16}else{0.068}}));
+            }
+        }
         for (i,key) in chord.iter().enumerate() {
             notes.push(json!({"midi":key,"wave":"piano","start":base as f32+i as f32*0.024,
                 "gain":0.21,"length":3.85,"pan":i as f32*0.3-0.45,"release":0.22}));
@@ -186,7 +223,7 @@ fn harmony(a:&mut Value, cfg:&Value)->Result<()> {
         notes.push(json!({"midi":pitch(degree)-12,"wave":"sine","start":base,
             "length":3.92,"gain":0.24,"attack":0.06,"decay":0.52,"release":0.24}));
         for (i,idx) in [0,2,1,3,2,1,3,1].into_iter().enumerate() {
-            if energy<0.4 && i%2==1 {continue;}
+            if energy<0.4 && i%2==1 || lead=="bell" {continue;}
             let gain=if i%2==0 {0.24}else{0.14};
             notes.push(json!({"midi":chord[idx]+12,"wave":"bell","gain":gain*energy,
                 "start":base as f32+i as f32*0.5,"length":0.48,"decay":4.,

@@ -34,3 +34,15 @@ test("Signal covers all seven engines with discoverable procedural controls",()=
   }
   assert.ok(tools.find(t=>t.name==="produce_scene").inputSchema.properties.scene.enum.includes("signal"));
 });
+
+test("Freeform controls are discoverable independently of the scene library",()=>{
+  const refine=tools.find(t=>t.name==="refine_asset");
+  assert.deepEqual(refine.inputSchema.properties.engine.enum.sort(),Object.keys(registry).sort());
+  assert.equal(refine.annotations.destructiveHint,false);
+  for(const [kind,key] of Object.entries({world:"rainSteps","2d":"paths",animation:"follow",vfx:"field",sfx:"acoustics",music:"harmony"})){
+    assert.ok(tools.find(t=>t.name==="forge_"+kind).inputSchema.properties[key]);
+  }
+  assert.ok(tools.find(t=>t.name==="forge_3d").inputSchema.properties.parts.items.properties.boolean);
+  assert.match(read("roblox-rules.md"),/No example assets/);
+  assert.doesNotMatch(read("refine.rs"),/collection.json|signal.json|production::run/);
+});

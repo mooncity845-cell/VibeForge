@@ -54,7 +54,7 @@ try {
     .split(/\r?\n/)
     .map((x) => JSON.parse(x).result);
   assert.equal(replies.length, requests.length);
-  assert.equal(replies[1].tools.length, 42);
+  assert.equal(replies[1].tools.length, 43);
   assert.match(replies[0].instructions, /RemoteEvent/);
   assert.match(replies[0].instructions, /nativeDetected/);
   assert.match(replies[0].instructions, /Empty selection/);
@@ -145,6 +145,34 @@ try {
   assert.equal(JSON.parse(checked[5].content[0].text).cohorts[0].blocked, 512);
   assert.equal(checked[6].isError, true);
   assert.equal(JSON.parse(checked[7].content[0].text).scripts, 0);
+
+  // Validation-only requests exercise all seven generators in the shipped
+  // executable without producing files or using the built-in scene collection.
+  const shapes = [
+    ["3d",{parts:[{shape:"box",size:[3,2,1],boolean:[{op:"subtract",size:[1,1,2]}]},
+      {shape:"tube",path:[[0,0,0],[1,1,0],[3,2,0]],curveSteps:4}]}],
+    ["world",{rainSteps:8,resolution:48,grove:{count:9}}],
+    ["2d",{paths:[{points:[[0.1,0.2],[0.6,0.3],[0.7,0.9]],curveSteps:4}]}],
+    ["animation",{gait:{},follow:[{driver:"UpperTorso",joint:"Head",weight:-0.3}]}],
+    ["vfx",{field:{gravity:8,bounce:0.6}}],
+    ["sfx",{duration:1,stereo:true,layers:[{wave:"impact"}],acoustics:{size:[7,4,8],source:[2,1,1],listener:[4,1,4]}}],
+    ["music",{bpm:132,harmony:{lead:"fm",degrees:[1,4],dynamics:[0.5,0.9],percussion:true}}]
+  ];
+  const before=fs.readdirSync(path.join(dir,".vibeforge/assets")).sort();
+  const review = execute(["--mcp",dir],shapes.map(([kind,input],id)=>JSON.stringify({
+    jsonrpc:"2.0",method:"tools/call",id,params:{name:"refine_asset",
+      arguments:{engine:"forge_"+kind,input,reviewOnly:true}}
+  })).join("\n")+"\n").trim().split(/\r?\n/);
+  assert.equal(review.length,7);
+  for(const line of review){
+    const {result}=JSON.parse(line);
+    assert.equal(result.isError,false,result.content[0].text);
+    const r=result.structuredContent;
+    assert.equal(r.saved,false);
+    assert.ok(r.bytes>0);
+    console.log("procedural",r.engine,r.bytes,JSON.stringify(r.passes));
+  }
+  assert.deepEqual(fs.readdirSync(path.join(dir,".vibeforge/assets")).sort(),before);
 
   // Exercise the packaged MCP transport. Only copy outputs from this synthetic
   // request, never the temporary project, its paths, or any user's assets.

@@ -622,7 +622,7 @@
   },
   {
     "name": "forge_3d",
-    "description": "Build Y-up GLB with PBR finishes, UVs and vertex colours. Use parts for custom objects, overriding preset. Metres, XYZ rotations in degrees, count copies offset by step. Local mesh triangles scaled by size. Lathe profile is bottom-up normalized y/radius. Budget 60000 triangles. Building floors need height >= 1.6 times floors. modules reuse local parts. Each placement rotates around Y in degrees after uniform scaling, then translates (metres). Hinge pivots stay in world space. 512 parts after expansion.",
+    "description": "Build Y-up GLB with PBR finishes, UVs and vertex colours. Use parts for custom objects, overriding preset. Metres, XYZ rotations in degrees, count copies offset by step. Local mesh triangles scaled by size. Lathe profile is bottom-up normalized y/radius. Budget 60000 triangles. Building floors need height >= 1.6 times floors. modules reuse local parts. Each placement rotates around Y in degrees after uniform scaling, then translates (metres). Hinge pivots stay in world space. 512 parts after expansion. Box boolean: up to 6 ordered local axis-aligned box operations in metres, no bevel. Tube curveSteps uses Catmull-Rom interpolation (320 total segments).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -919,6 +919,53 @@
                     }
                   }
                 }
+              },
+              "boolean": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "enum": [
+                        "subtract",
+                        "union",
+                        "intersect"
+                      ]
+                    },
+                    "position": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -1000,
+                        "maximum": 1000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "size": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": 0.005,
+                        "maximum": 1000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "size"
+                  ]
+                },
+                "minItems": 1,
+                "maxItems": 6
+              },
+              "curveSteps": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16
               }
             },
             "required": [
@@ -1052,7 +1099,7 @@
   },
   {
     "name": "forge_world",
-    "description": "Build deterministic GLB landscapes with six noise octaves, thermal erosion and slope/altitude colouring. Water is fraction of height, 0 disables it. Island defaults true. corridors.levels and widths interpolate along the path. Supply one normalized elevation and/or one full width in metres per point.",
+    "description": "Build deterministic GLB landscapes with six noise octaves, thermal erosion and slope/altitude colouring. Water is fraction of height, 0 disables it. Island defaults true. corridors.levels and widths interpolate along the path. Supply one normalized elevation and/or one full width in metres per point. rainSteps before corridor grading. grove avoids water, steep slopes and corridor margins. Count is a maximum, spacing/height in metres. Not compatible with district.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1207,6 +1254,33 @@
         },
         "export": {
           "type": "boolean"
+        },
+        "rainSteps": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "grove": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 220
+            },
+            "spacing": {
+              "type": "number",
+              "minimum": 0.4,
+              "maximum": 50
+            },
+            "height": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 20
+            }
+          },
+          "additionalProperties": false,
+          "required": []
         }
       },
       "required": [],
@@ -1215,7 +1289,7 @@
   },
   {
     "name": "forge_2d",
-    "description": "Compose a ScreenGui using ordered elements, normalized XYWH within the screen, unique names, #RRGGBB colour and bar value from 0 to 1. Use insert_asset afterwards. layout packs elements into rows. margin/gap in reference pixels, span in columns. absolute=true keeps manual XYWH.",
+    "description": "Compose a ScreenGui using ordered elements, normalized XYWH within the screen, unique names, #RRGGBB colour and bar value from 0 to 1. Use insert_asset afterwards. layout packs elements into rows. margin/gap in reference pixels, span in columns. absolute=true keeps manual XYWH. paths: normalized XY points, stroke thickness in reference pixels, optional smoothing. Total <=150 UI layers including line segments.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1437,6 +1511,52 @@
           },
           "additionalProperties": false,
           "required": []
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "points": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "minItems": 2,
+                "maxItems": 64
+              },
+              "thickness": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 40
+              },
+              "curveSteps": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              },
+              "closed": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "points"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 24
         }
       },
       "required": [],
@@ -1445,7 +1565,7 @@
   },
   {
     "name": "forge_animation",
-    "description": "Author per-joint R6/R15 curves. Use Roblox part names such as RightUpperArm. Keys must be in ascending seconds within duration. Local rotations in degrees, positions in studs. Up to 50 distinct times including endpoints. Use insert_asset for a KeyframeSequence. gait instead of tracks generates a looping R15 walk with contact markers. stride and lift in studs, arm swing and forward lean in degrees, duration is one full cycle.",
+    "description": "Author per-joint R6/R15 curves. Use Roblox part names such as RightUpperArm. Keys must be in ascending seconds within duration. Local rotations in degrees, positions in studs. Up to 50 distinct times including endpoints. Use insert_asset for a KeyframeSequence. gait instead of tracks generates a looping R15 walk with contact markers. stride and lift in studs, arm swing and forward lean in degrees, duration is one full cycle. follow: add damped rotation from driver to joint on tracks or gait. Frequency in Hz, negative weight counterbalances motion. One driver per target.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1647,6 +1767,42 @@
           },
           "additionalProperties": false,
           "required": []
+        },
+        "follow": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "driver": {
+                "type": "string"
+              },
+              "joint": {
+                "type": "string"
+              },
+              "weight": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "frequency": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 10
+              },
+              "damping": {
+                "type": "number",
+                "minimum": 0.3,
+                "maximum": 1
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "driver",
+              "joint"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 12
         }
       },
       "required": [],
@@ -1655,7 +1811,7 @@
   },
   {
     "name": "forge_vfx",
-    "description": "Compose layered particle emitters at position XYZ in studs. Colour and size evolve over lifetime. Combined rate <=240/s. Use insert_asset for Studio. plume instead of emitters creates three coordinated layers with RGB tint, velocity spread and wind acceleration in studs/s².",
+    "description": "Compose layered particle emitters at position XYZ in studs. Colour and size evolve over lifetime. Combined rate <=240/s. Use insert_asset for Studio. plume instead of emitters creates three coordinated layers with RGB tint, velocity spread and wind acceleration in studs/s². field adds a bounded client particle pool with raycast impacts, turbulence and pulsing light. Play mode required for collisions. Local preview uses an approximate plane. Studs, seconds.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1935,6 +2091,78 @@
           },
           "additionalProperties": false,
           "required": []
+        },
+        "field": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 36
+            },
+            "color": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "velocity": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -60,
+                "maximum": 60
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "jitter": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 24
+            },
+            "gravity": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "turbulence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 50
+            },
+            "bounce": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 0.95
+            },
+            "life": {
+              "type": "number",
+              "minimum": 0.2,
+              "maximum": 5
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 0.02,
+              "maximum": 0.5
+            },
+            "pulse": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 4
+            },
+            "seed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            }
+          },
+          "additionalProperties": false,
+          "required": []
         }
       },
       "required": [],
@@ -1943,7 +2171,7 @@
   },
   {
     "name": "forge_sfx",
-    "description": "Mix WAV oscillators and noise with layers, start and length in seconds. Duration, attack, release and echo delay in seconds. Voices must fit duration. Frequencies and low-pass cutoff in Hz. Manual Roblox import. passBy requires layers, stereo=true, loop=false. Downmix then Doppler, distance filtering and stereo travel. Signed speed (m/s), nearest distance (m), crossing fraction.",
+    "description": "Mix WAV oscillators and noise with layers, start and length in seconds. Duration, attack, release and echo delay in seconds. Voices must fit duration. Frequencies and low-pass cutoff in Hz. Manual Roblox import. passBy requires layers, stereo=true, loop=false. Downmix then Doppler, distance filtering and stereo travel. Signed speed (m/s), nearest distance (m), crossing fraction. acoustics with stereo=true and layers: six first-order wall reflections. Room size, listener and source XYZ in metres from the same corner. Coordinates inside room.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2183,6 +2411,57 @@
           },
           "additionalProperties": false,
           "required": []
+        },
+        "acoustics": {
+          "type": "object",
+          "properties": {
+            "size": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 150
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "source": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 150
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "listener": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 150
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "absorption": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "wet": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "size",
+            "source",
+            "listener"
+          ]
         }
       },
       "required": [],
@@ -2191,7 +2470,7 @@
   },
   {
     "name": "forge_music",
-    "description": "Compose polyphonic WAV with notes. MIDI pitch, start and length in beats at bpm. Duration, attack, release and echo delay in seconds. Voices must fit duration. Frequencies and low-pass cutoff in Hz. Manual Roblox import. harmony instead of notes: MIDI tonic, one degree per 4/4 bar. Omit duration (max 24 s). Closest chord inversions, bass and arpeggio. MIDI exported by default.",
+    "description": "Compose polyphonic WAV with notes. MIDI pitch, start and length in beats at bpm. Duration, attack, release and echo delay in seconds. Voices must fit duration. Frequencies and low-pass cutoff in Hz. Manual Roblox import. harmony instead of notes: MIDI tonic, one degree per 4/4 bar. Omit duration (max 24 s). Closest chord inversions, bass and arpeggio. MIDI exported by default. harmony.lead adds a seeded melody, percussion adds a beat track. dynamics supplies one intensity per bar, overriding energy.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2459,6 +2738,30 @@
               "type": "number",
               "minimum": 0,
               "maximum": 1
+            },
+            "dynamics": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "minItems": 1,
+              "maxItems": 8
+            },
+            "percussion": {
+              "type": "boolean"
+            },
+            "lead": {
+              "type": "string",
+              "enum": [
+                "off",
+                "fm",
+                "bell",
+                "piano",
+                "pluck",
+                "brass"
+              ]
             }
           },
           "additionalProperties": false,
@@ -3115,6 +3418,59 @@
       "required": [
         "path",
         "session"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "refine_asset",
+    "description": "Create an original local asset from explicit forge parameters, without a preset. Measures and retries up to 3 passes before saving once. Returns checks, changes and optional GLB views. reviewOnly writes nothing. No Studio actions.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "engine": {
+          "type": "string",
+          "enum": [
+            "forge_3d",
+            "forge_2d",
+            "forge_world",
+            "forge_animation",
+            "forge_vfx",
+            "forge_sfx",
+            "forge_music"
+          ]
+        },
+        "input": {
+          "type": "object",
+          "description": "Parameters of the selected forge tool. Supply explicit geometry, terrain, layers, paths, motion, effects, notes or harmony. No top-level preset.",
+          "additionalProperties": true
+        },
+        "maxTriangles": {
+          "type": "integer",
+          "minimum": 12,
+          "maximum": 60000
+        },
+        "maxRate": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 240
+        },
+        "reviewOnly": {
+          "type": "boolean"
+        },
+        "preview": {
+          "type": "boolean",
+          "description": "Return local 3D views if saved and desktop available."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "engine",
+        "input"
       ]
     },
     "annotations": {

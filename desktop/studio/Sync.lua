@@ -797,6 +797,101 @@ local function emit(p,a)
     end
     emitter.Parent=p
 end
+-- The script is fixed. Asset data only populates bounded attributes.
+local function field(p,f)
+    local behavior=Instance.new("Script")
+    behavior.Name="VFParticles"
+    behavior.RunContext=Enum.RunContext.Client
+    behavior:SetAttribute("Tint",color(f.color))
+    behavior:SetAttribute("Velocity",vec(f.velocity))
+    for k,bounds in pairs({count={1,36},radius={0.02,0.5},bounce={0,0.95},gravity={0,100},
+        jitter={0,24},turbulence={0,50},life={0.2,5},pulse={0,4},seed={0,100000}}) do
+        behavior:SetAttribute(k,math.clamp(tonumber(f[k]) or bounds[1],bounds[1],bounds[2]))
+    end
+    behavior.Source=[=[
+local origin=script.Parent
+local a=script:GetAttributes()
+local rng=Random.new(a.seed)
+local filter=RaycastParams.new()
+filter.FilterType=Enum.RaycastFilterType.Exclude
+filter.FilterDescendantsInstances={origin}
+filter.RespectCanCollide=true
+local pool={}
+local light
+if a.pulse>0 then
+    light=Instance.new("PointLight")
+    light.Color=a.Tint
+    light.Range=10
+    light.Parent=origin
+end
+local function reset(s)
+    s.t=0
+    s.x=origin.Position
+    s.v=a.Velocity+rng:NextUnitVector()*rng:NextNumber(0,a.jitter)
+end
+for i=1,a.count do
+    local dot=Instance.new("Part")
+    dot.Shape=Enum.PartType.Ball
+    dot.Anchored=true
+    dot.CanCollide=false
+    dot.CanQuery=false
+    dot.CanTouch=false
+    dot.CastShadow=false
+    dot.Material=Enum.Material.Neon
+    dot.Color=a.Tint
+    dot.Size=Vector3.one*a.radius*2
+    dot.Transparency=1
+    dot.Parent=origin
+    local s={dot=dot}
+    reset(s)
+    s.t=-a.life*(i-1)/a.count
+    pool[i]=s
+end
+local time=0
+local last=os.clock()
+while origin:IsDescendantOf(workspace) and script.Parent==origin do
+    local camera=workspace.CurrentCamera
+    if not camera or (camera.CFrame.Position-origin.Position).Magnitude>180 then
+        if light then light.Enabled=false end
+        for _,s in ipairs(pool) do s.dot.Transparency=1 end
+        task.wait(0.35)
+        last=os.clock()
+    else
+        task.wait(0.04)
+        if not origin.Parent or script.Parent~=origin then break end
+        local now=os.clock()
+        local dt=math.min(now-last,0.08)
+        last=now
+        time+=dt
+        if light then
+            light.Enabled=true
+            light.Brightness=a.pulse*(0.6+0.4*math.sin(5*time))
+        end
+        for i,s in ipairs(pool) do
+            s.t+=dt
+            if s.t<0 then continue end
+            if s.t>=a.life then reset(s) end
+            local gust=Vector3.new(math.noise(time,i*0.13),0,math.noise(i*0.17,time))
+            s.v+=(gust*a.turbulence-Vector3.yAxis*a.gravity)*dt
+            local move=s.v*dt
+            local hit=move.Magnitude>0.00001 and workspace:Raycast(s.x,move,filter)
+            if hit then
+                s.x=hit.Position+hit.Normal*a.radius
+                s.v-=hit.Normal*((1+a.bounce)*s.v:Dot(hit.Normal))
+            else
+                s.x+=move
+            end
+            s.dot.Position=s.x
+            s.dot.Transparency=(s.t/a.life)^2
+        end
+    end
+end
+for _,s in ipairs(pool) do s.dot:Destroy() end
+if light then light:Destroy() end
+]=]
+    behavior.Parent=p
+end
+
 handlers.create_vfx=function(a)
     local p=anchor(a)
     if a.area then
@@ -806,9 +901,10 @@ handlers.create_vfx=function(a)
     if a.emitters then
         assert(#a.emitters>=1 and #a.emitters<=6,"Nombre de couches invalide")
         for _,layer in ipairs(a.emitters) do emit(p,layer) end
-    else
+    elseif not a.field then
         emit(p,a)
     end
+    if a.field then field(p,a.field) end
     p.Parent=getRoot()
     return {name=p.Name,preset=a.preset}
 end
@@ -906,6 +1002,18 @@ local function renderUI(a,wall,face)
     else gui.ResetOnSpawn=false end
     gui.ZIndexBehavior=Enum.ZIndexBehavior.Global
     gui:SetAttribute("VibeForgeManaged",true)
+    local container=gui
+    if a.referenceAspect and not wall then
+        container=Instance.new("Frame")
+        container.Name="VectorCanvas"
+        container.BackgroundTransparency=1
+        container.Size=UDim2.fromScale(1,1)
+        container.Position=UDim2.fromScale(0.5,0.5)
+        container.AnchorPoint=Vector2.new(0.5,0.5)
+        create("UIAspectRatioConstraint",{AspectRatio=math.clamp(a.referenceAspect,0.25,8)},container)
+        container.Parent=gui
+    end
+    local layers={}
     local function fraction(x) return math.clamp(tonumber(x) or 0,0,1) end
     for i,item in ipairs(a.elements) do
         local kind=item.type
@@ -914,6 +1022,10 @@ local function renderUI(a,wall,face)
         box.Name=tostring(item.name or kind):sub(1,64)
         box.Position=UDim2.fromScale(fraction(item.x),fraction(item.y))
         box.Size=UDim2.fromScale(fraction(item.w),fraction(item.h))
+        if kind=="stroke" then
+            box.AnchorPoint=Vector2.new(0.5,0.5)
+            box.Size=UDim2.fromScale(math.clamp(item.w,0,4),fraction(item.h))
+        end
         box.BorderSizePixel=0
         box.Rotation=math.clamp(tonumber(item.rotation) or 0,-180,180)
         box.ZIndex=i*2
@@ -954,11 +1066,12 @@ local function renderUI(a,wall,face)
             create("Frame",{Name="Fill",Size=UDim2.fromScale(fraction(item.value),1),BackgroundColor3=fill,BorderSizePixel=0,ZIndex=i*2+1},box)
         end
         if item.radius or kind=="button" then create("UICorner",{CornerRadius=UDim.new(0,math.clamp(tonumber(item.radius) or 8,0,100))},box) end
-        box.Parent=gui
+        box.Parent=container
+        layers[i]=box
     end
     local links=false
     for i,item in ipairs(a.elements) do
-        local el=gui:GetChildren()[i]
+        local el=layers[i]
         el.Visible=not item.hidden
         if item.type=="button" and item.toggle and item.toggle~="" then
             el:SetAttribute("ToggleTarget",item.toggle)
@@ -991,7 +1104,7 @@ for _,button in ipairs(script.Parent:GetChildren()) do
     end
 end
 ]=]
-        behavior.Parent=gui
+        behavior.Parent=container
     end
     gui.Parent=wall or game:GetService("StarterGui")
     return {path=gui:GetFullName(),elements=#a.elements}

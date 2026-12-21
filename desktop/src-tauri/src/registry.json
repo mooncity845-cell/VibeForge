@@ -1,6 +1,6 @@
 {
   "forge_3d": {
-    "summary": "Assemblages, bâtiments, véhicules, UV, matériaux, pivots · modules orientables",
+    "summary": "Assemblages, bâtiments, véhicules, UV, matériaux, pivots · modules orientables · solides et courbes",
     "format": "GLB, OBJ/glTF en option",
     "limits": "60 000 triangles, 256 pièces sources. Import séparé.",
     "example": {
@@ -139,10 +139,11 @@
           }
         ]
       }
-    }
+    },
+    "procedural": "Box boolean: up to 6 ordered local axis-aligned box operations in metres, no bevel. Tube curveSteps uses Catmull-Rom interpolation (320 total segments)."
   },
   "forge_2d": {
-    "summary": "Interfaces, boutons, styles et transitions · grille adaptative",
+    "summary": "Interfaces, boutons, styles et transitions · grille adaptative · tracés vectoriels",
     "format": "JSON → ScreenGui",
     "limits": "Pas de génération de textures bitmap. Vérifier les petits écrans.",
     "example": {
@@ -209,10 +210,11 @@
           }
         ]
       }
-    }
+    },
+    "procedural": "paths: normalized XY points, stroke thickness in reference pixels, optional smoothing. Total <=150 UI layers including line segments."
   },
   "forge_world": {
-    "summary": "Relief, eau, routes et quartier procédural · pentes et berges variables",
+    "summary": "Relief, eau, routes et quartier procédural · pentes et berges variables · érosion hydraulique et végétation",
     "format": "GLB, OBJ/glTF en option",
     "limits": "Résolution de 8 à 144. Pas de terrain voxel natif.",
     "example": {
@@ -258,10 +260,11 @@
           }
         ]
       }
-    }
+    },
+    "procedural": "rainSteps before corridor grading. grove avoids water, steep slopes and corridor margins. Count is a maximum, spacing/height in metres. Not compatible with district."
   },
   "forge_animation": {
-    "summary": "Poses R6 et R15, interpolation et marqueurs · marche R15 avec appuis",
+    "summary": "Poses R6 et R15, interpolation et marqueurs · marche R15 avec appuis · mouvement secondaire",
     "format": "JSON → KeyframeSequence",
     "limits": "Vérifier le rig et les appuis. Les pivots rigides GLB relèvent de forge_3d.",
     "example": {
@@ -315,10 +318,11 @@
         },
         "duration": 0.95
       }
-    }
+    },
+    "procedural": "follow: add damped rotation from driver to joint on tracks or gait. Frequency in Hz, negative weight counterbalances motion. One driver per target."
   },
   "forge_vfx": {
-    "summary": "Émetteurs de particules et courbes · panache et particules au vent",
+    "summary": "Émetteurs de particules et courbes · panache et particules au vent · rebonds et turbulences",
     "format": "JSON → ParticleEmitter",
     "limits": "Prévisualisation 2D. Vérifier le rendu et le coût dans Studio.",
     "example": {
@@ -378,10 +382,11 @@
           "density": 0.85
         }
       }
-    }
+    },
+    "procedural": "field adds a bounded client particle pool with raycast impacts, turbulence and pulsing light. Play mode required for collisions. Local preview uses an approximate plane. Studs, seconds."
   },
   "forge_sfx": {
-    "summary": "Bruitages et ambiances multicouches · survol Doppler stéréo",
+    "summary": "Bruitages et ambiances multicouches · survol Doppler stéréo · réflexions acoustiques",
     "format": "WAV",
     "limits": "Synthèse locale. Import audio séparé.",
     "example": {
@@ -425,10 +430,11 @@
           "crossing": 0.5
         }
       }
-    }
+    },
+    "procedural": "acoustics with stereo=true and layers: six first-order wall reflections. Room size, listener and source XYZ in metres from the same corner. Coordinates inside room."
   },
   "forge_music": {
-    "summary": "Partition, tempo et synthèse stéréo · harmonie et arpèges",
+    "summary": "Partition, tempo et synthèse stéréo · harmonie et arpèges · mélodie, rythme et intensité par mesure",
     "format": "WAV, MIDI en option",
     "limits": "Composition procédurale. Import audio séparé.",
     "example": {
@@ -474,6 +480,7 @@
           "energy": 0.7
         }
       }
-    }
+    },
+    "procedural": "harmony.lead adds a seeded melody, percussion adds a beat track. dynamics supplies one intensity per bar, overriding energy."
   }
 }

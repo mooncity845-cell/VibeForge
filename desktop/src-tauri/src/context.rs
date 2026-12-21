@@ -117,7 +117,7 @@ pub fn snapshot(root: &str, details: bool) -> Value {
         for tool in &tools {
             let name=tool["name"].as_str().unwrap();
             let ready=match name {
-                "agent_context"|"engine_registry"|"studio_status"|"produce_scene"|"consult_expert"|"simulate_economy"|"audit_project"|"list_assets"=>true,
+                "agent_context"|"engine_registry"|"refine_asset"|"studio_status"|"produce_scene"|"consult_expert"|"simulate_economy"|"audit_project"|"list_assets"=>true,
                 t if t.starts_with("forge_")=>true,
                 "review_checklist"|"check_luau"|"preview_model"=>state["projectActive"]==true,
                 "studio_native"=>state["projectActive"]==true && state["nativeDetected"]==true,

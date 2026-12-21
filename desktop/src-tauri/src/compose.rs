@@ -402,6 +402,7 @@ pub(super) fn animate(a: &Value, rig: &str, duration: f32) -> Result<Value> {
         let events: Vec<_> = markers.iter().filter(|m| m.0 == t).map(|m| &m.1).collect();
         frames.push(json!({"time":t,"poses":poses,"markers":events}))
     }
+    procedural::follow(a,&mut frames)?;
     Ok(
         json!({"name":clean_name(a,"Animation"),"rig":rig,"duration":duration,"easing":easing,"frames":frames,"loop":a["loop"]==true,"preset":"custom"}),
     )
@@ -528,7 +529,7 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
         let end_pan = n(v, "endPan", pan, -1., 1.)?;
         let gain = n(v, "gain", 0.55, 0., 1.)?;
         if music {
-            let channel = match s(v, "wave", "sine") {
+            let channel = if v["drum"]==true {9} else {match s(v, "wave", "sine") {
                 "piano" => 0,
                 "pluck" => 2,
                 "brass" => 3,
@@ -536,7 +537,7 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
                 "bell" => 5,
                 "noise" => 9,
                 _ => 1,
-            };
+            }};
             score.push(json!([
                 start / scale,
                 (start + len) / scale,
@@ -672,7 +673,10 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
             }
         }
     }
-    if !music {creative::pass_by(a,&mut left,&mut right,sr)?;}
+    if !music {
+        creative::pass_by(a,&mut left,&mut right,sr)?;
+        procedural::reflections(a,&mut left,&mut right,sr)?;
+    }
     let delay = n(a, "delay", 0., 0., 1.)?;
     let feedback = n(a, "feedback", 0.32, 0., 0.85)?;
     let lag = (delay * sr as f32) as usize;

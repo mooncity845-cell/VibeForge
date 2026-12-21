@@ -1,6 +1,6 @@
 [package]
 name = "vibeforge"
-version = "2.0.0-alpha.21"
+version = "2.0.0-alpha.22"
 description = "VibeForge native Roblox creation workspace"
 edition = "2021"
 build = "build.rs"

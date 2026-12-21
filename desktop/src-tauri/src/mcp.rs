@@ -53,6 +53,26 @@ fn call(root: &str, method: &str, args: Value) -> Result<Value> {
             }
             return sync::remote_for(root,method,data)
         }
+        "refine_asset" => {
+            let mut receipt=engine::refine::run(root,&args)?;
+            if args["preview"]==true && receipt["saved"]==true &&
+                matches!(receipt["engine"].as_str(),Some("3d"|"world")) {
+                let views=sync::remote_for(root,"preview_model",
+                    json!({"project":root,"id":receipt["id"],"kind":receipt["engine"]}));
+                match views {
+                    Ok(mut result) if result["content"].as_array().is_some_and(|v|
+                        v.iter().any(|c|c["type"]=="image"))=>{
+                        receipt["preview"]=json!("local");
+                        result["content"].as_array_mut().unwrap().insert(0,json!({"type":"text","text":receipt.to_string()}));
+                        result["structuredContent"]=receipt;
+                        return Ok(result)
+                    }
+                    Ok(_)=>receipt["previewError"]=json!("Aucune vue disponible"),
+                    Err(e)=>receipt["previewError"]=json!(e),
+                }
+            }
+            return Ok(receipt)
+        }
         "agent_context" => return Ok(crate::context::snapshot(root,args["details"]==true)),
         "engine_registry" => return crate::context::lookup(&args),
         "studio_native" if args["tool"] == "discover" => {
@@ -226,7 +246,7 @@ pub fn serve(root: &str) {
                 } else {
                     Err("Outil inconnu".into())
                 };
-                if matches!(name, "studio_native" | "studio_playtest" | "preview_model") {
+                if matches!(name, "studio_native" | "studio_playtest" | "preview_model" | "refine_asset") {
                     if let Ok(v) = &value {
                         if v["content"].is_array() {
                             result["result"] = v.clone();
@@ -237,7 +257,7 @@ pub fn serve(root: &str) {
                         }
                     }
                 }
-                let structured = value.as_ref().ok().filter(|v|v.is_object() && matches!(name,"agent_context"|"engine_registry"|"produce_scene")).cloned();
+                let structured = value.as_ref().ok().filter(|v|v.is_object() && matches!(name,"agent_context"|"engine_registry"|"produce_scene"|"refine_asset")).cloned();
                 let failed = value.is_err();
                 let text = match value {
                     Ok(v) => v.to_string(),

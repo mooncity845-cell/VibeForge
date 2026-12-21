@@ -295,7 +295,11 @@ pub(super) fn compose(a: &Value) -> Result<(Vec<u8>, Value)> {
         let count = whole(p, "count", 1, 1, 64)?;
         let mut m = Mesh::default();
         let shape = s(p, "shape", "box");
+        if p.get("boolean").is_some() && (shape!="box" || n(p,"bevel",0.,0.,500.)?>0.) {
+            return Err("boolean requiert une boîte sans biseau".into());
+        }
         match shape {
+            "box" if p.get("boolean").is_some() => procedural::boolean_box(&mut m,p,size,c)?,
             "box" => {
                 let bevel = n(
                     p,
@@ -352,6 +356,7 @@ pub(super) fn compose(a: &Value) -> Result<(Vec<u8>, Value)> {
                     .iter()
                     .map(|pt| triple(pt, -500., 500.))
                     .collect::<Result<Vec<_>>>()?;
+                let pts = procedural::smooth(pts,whole(p,"curveSteps",1,1,16)?)?;
                 if pts.len() < 2 {
                     return Err("Deux points minimum".into());
                 }
@@ -907,6 +912,8 @@ pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
             *v += d
         }
     }
+    procedural::runoff(&mut heights,stride,whole(a,"rainSteps",0,0,64)?);
+    let mut reserved=vec![false;heights.len()];
     if terraces > 0 {
         let layers = terraces as f32;
         for y in &mut heights {
@@ -973,6 +980,7 @@ pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
                 let interpolate = |v:&Vec<f32>| v[j]+(v[j+1]-v[j])*t;
                 let width = widths.as_ref().map_or(width, |v|interpolate(v)*0.5);
                 let level = levels.as_ref().map_or(level,interpolate);
+                reserved[i] |= dist <= width + edge;
                 let u = ((dist - width) / edge).clamp(0., 1.);
                 *y += (level - *y) * (1. - u * u * (3. - 2. * u));
             }
@@ -1122,6 +1130,10 @@ pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
             [0.022, 0.32, 0.39],
         )
     }
+    let grove=procedural::scatter(a,seed,(0..heights.len()).filter(|&i|{
+        !reserved[i] && heights[i]>water+0.035 && heights[i]<snow_line
+            && normals[i][1]>0.85 && i%stride>0 && i%stride<r && i/stride>0 && i/stride<r
+    }).map(pt),&mut scene)?;
     let mut zones = vec![];
     if district {
         let y = plateau * h;
@@ -1313,6 +1325,7 @@ pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
     meta["seed"] = json!(seed);
     meta["resolution"] = json!(r);
     meta["biome"] = json!(biome);
+    if a.get("grove").is_some() {meta["trees"]=json!(grove);}
     if district {
         meta["zones"] = json!(zones);
         meta["bridges"] = json!(3);
