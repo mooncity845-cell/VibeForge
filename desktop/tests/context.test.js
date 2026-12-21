@@ -20,3 +20,17 @@ test("Project-aware context, no repeated rules and no project content in tool de
   assert.equal(read("mcp.rs").includes("sync::remote("),false);
 });
 
+
+test("Signal covers all seven engines with discoverable procedural controls",()=>{
+  const scene=JSON.parse(read("signal.json"));
+  const names=["3d","world","2d","animation","vfx","sfx","music"];
+  assert.equal(Object.keys(scene).length,names.length);
+  for(const [i,recipe] of Object.values(scene).entries()){
+    const name="forge_"+names[i];
+    const schema=tools.find(t=>t.name===name).inputSchema;
+    for(const input of [recipe,registry[name].advanced.example]){
+      for(const field of Object.keys(input)) assert.ok(field in schema.properties,name+"."+field);
+    }
+  }
+  assert.ok(tools.find(t=>t.name==="produce_scene").inputSchema.properties.scene.enum.includes("signal"));
+});

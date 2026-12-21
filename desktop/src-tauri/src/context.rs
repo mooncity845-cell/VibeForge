@@ -153,6 +153,17 @@ mod tests{
         assert_eq!(status["liveSync"],"off");
     }
     #[test]
+    fn procedural_examples_render() {
+        let path=std::env::temp_dir().join(format!("vf-recipes-{}",uuid::Uuid::new_v4()));
+        fs::create_dir(&path).unwrap();
+        for (engine,entry) in registry().as_object().unwrap(){
+            let input=&entry["advanced"]["example"];
+            assert!(input.is_object());
+            verify_one(path.to_str().unwrap(),engine,input).unwrap();
+        }
+        fs::remove_dir_all(path).unwrap();
+    }
+    #[test]
     fn examples_generate_and_match_mcp(){
         let results=probe().unwrap();
         assert_eq!(results.as_array().unwrap().len(),7);

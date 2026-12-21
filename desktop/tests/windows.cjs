@@ -145,6 +145,31 @@ try {
   assert.equal(JSON.parse(checked[5].content[0].text).cohorts[0].blocked, 512);
   assert.equal(checked[6].isError, true);
   assert.equal(JSON.parse(checked[7].content[0].text).scripts, 0);
+
+  // Exercise the packaged MCP transport. Only copy outputs from this synthetic
+  // request, never the temporary project, its paths, or any user's assets.
+  const scene = JSON.parse(execute(["--mcp", dir], JSON.stringify({
+    jsonrpc: "2.0", id: 1, method: "tools/call",
+    params: {name: "produce_scene", arguments: {scene:"signal",profile:"ultra",execute:true}}
+  }) + "\n")).result;
+  assert.equal(scene.isError, false, scene.content[0].text);
+  const batch = scene.structuredContent;
+  assert.equal(batch.studioApplied, false);
+  assert.deepEqual(batch.files.map(f=>f.kind), ["3d","world","2d","animation","vfx","sfx","music"]);
+  const samples = path.join(root, "engine-samples");
+  fs.mkdirSync(samples, {recursive:true});
+  for (const f of batch.files) {
+    for (const file of [f.file,...(f.exports || [])]) {
+      assert.match(file, /^[a-f0-9]{32}\.(glb|wav|json|mid)$/);
+      const input = fs.readFileSync(path.join(dir, ".vibeforge/assets", file));
+      if(file === f.file) assert.equal(input.length, f.bytes);
+      if(file.endsWith(".wav")) assert.equal(f.checks.silent,false);
+      if(file.endsWith(".mid")) assert.equal(input.toString("ascii",0,4),"MThd");
+      fs.writeFileSync(path.join(samples, f.recipe + path.extname(file)), input);
+    }
+    console.log("Cap07",f.kind,f.bytes,f.ms,JSON.stringify(f.checks));
+  }
+  assert.equal(batch.files[6].exports.length,1);
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }

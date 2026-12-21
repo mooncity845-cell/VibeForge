@@ -54,6 +54,13 @@ jobs:
         if: hashFiles('desktop/src/main.js') != ''
         timeout-minutes: 3
         run: node tests/windows.cjs
+      - name: Keep synthetic samples for creative engine review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        continue-on-error: true
+        with:
+          name: vf-engine-samples
+          path: desktop/src-tauri/target/release/engine-samples/
+          retention-days: 3
       - name: Keep the native verifier for the signature gate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

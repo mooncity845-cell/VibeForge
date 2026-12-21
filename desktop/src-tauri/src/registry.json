@@ -1,6 +1,6 @@
 {
   "forge_3d": {
-    "summary": "Assemblages, bâtiments, véhicules, UV, matériaux, pivots",
+    "summary": "Assemblages, bâtiments, véhicules, UV, matériaux, pivots · modules orientables",
     "format": "GLB, OBJ/glTF en option",
     "limits": "60 000 triangles, 256 pièces sources. Import séparé.",
     "example": {
@@ -84,10 +84,65 @@
         }
       ],
       "textured": true
+    },
+    "advanced": {
+      "usage": "modules reuse local parts. Each placement rotates around Y in degrees after uniform scaling, then translates (metres). Hinge pivots stay in world space. 512 parts after expansion.",
+      "example": {
+        "modules": [
+          {
+            "parts": [
+              {
+                "shape": "box",
+                "size": [
+                  2,
+                  0.1,
+                  0.6
+                ]
+              },
+              {
+                "shape": "box",
+                "size": [
+                  0.1,
+                  0.8,
+                  0.5
+                ],
+                "position": [
+                  -0.8,
+                  -0.4,
+                  0
+                ],
+                "count": 2,
+                "step": [
+                  1.6,
+                  0,
+                  0
+                ]
+              }
+            ],
+            "placements": [
+              {
+                "position": [
+                  2,
+                  1,
+                  3
+                ]
+              },
+              {
+                "position": [
+                  5,
+                  1,
+                  0
+                ],
+                "yaw": 90
+              }
+            ]
+          }
+        ]
+      }
     }
   },
   "forge_2d": {
-    "summary": "Interfaces, boutons, styles et transitions",
+    "summary": "Interfaces, boutons, styles et transitions · grille adaptative",
     "format": "JSON → ScreenGui",
     "limits": "Pas de génération de textures bitmap. Vérifier les petits écrans.",
     "example": {
@@ -131,10 +186,33 @@
           "color": "#80D6AA"
         }
       ]
+    },
+    "advanced": {
+      "usage": "layout packs elements into rows. margin/gap in reference pixels, span in columns. absolute=true keeps manual XYWH.",
+      "example": {
+        "layout": {
+          "columns": 2
+        },
+        "elements": [
+          {
+            "type": "label",
+            "text": "Cap",
+            "span": 2
+          },
+          {
+            "type": "label",
+            "text": "NE"
+          },
+          {
+            "type": "label",
+            "text": "45°"
+          }
+        ]
+      }
     }
   },
   "forge_world": {
-    "summary": "Relief, eau, routes et quartier procédural",
+    "summary": "Relief, eau, routes et quartier procédural · pentes et berges variables",
     "format": "GLB, OBJ/glTF en option",
     "limits": "Résolution de 8 à 144. Pas de terrain voxel natif.",
     "example": {
@@ -147,10 +225,43 @@
       "name": "Archipel",
       "smoothNormals": true,
       "biome": "tropical"
+    },
+    "advanced": {
+      "usage": "corridors.levels and widths interpolate along the path. Supply one normalized elevation and/or one full width in metres per point.",
+      "example": {
+        "corridors": [
+          {
+            "points": [
+              [
+                0,
+                0.5
+              ],
+              [
+                0.5,
+                0.4
+              ],
+              [
+                1,
+                0.54
+              ]
+            ],
+            "levels": [
+              0.4,
+              0.51,
+              0.72
+            ],
+            "widths": [
+              4,
+              12,
+              5
+            ]
+          }
+        ]
+      }
     }
   },
   "forge_animation": {
-    "summary": "Poses R6 et R15, interpolation et marqueurs",
+    "summary": "Poses R6 et R15, interpolation et marqueurs · marche R15 avec appuis",
     "format": "JSON → KeyframeSequence",
     "limits": "Vérifier le rig et les appuis. Les pivots rigides GLB relèvent de forge_3d.",
     "example": {
@@ -192,10 +303,22 @@
         }
       ],
       "easing": "slerp"
+    },
+    "advanced": {
+      "usage": "gait instead of tracks generates a looping R15 walk with contact markers. stride and lift in studs, arm swing and forward lean in degrees, duration is one full cycle.",
+      "example": {
+        "gait": {
+          "stride": 1.45,
+          "lift": 0.32,
+          "lean": 7,
+          "swing": 29
+        },
+        "duration": 0.95
+      }
     }
   },
   "forge_vfx": {
-    "summary": "Émetteurs de particules et courbes",
+    "summary": "Émetteurs de particules et courbes · panache et particules au vent",
     "format": "JSON → ParticleEmitter",
     "limits": "Prévisualisation 2D. Vérifier le rendu et le coût dans Studio.",
     "example": {
@@ -237,10 +360,28 @@
           ]
         }
       ]
+    },
+    "advanced": {
+      "usage": "plume instead of emitters creates three coordinated layers with RGB tint, velocity spread and wind acceleration in studs/s².",
+      "example": {
+        "plume": {
+          "tint": [
+            1,
+            0.27,
+            0.15
+          ],
+          "wind": [
+            4,
+            0,
+            1
+          ],
+          "density": 0.85
+        }
+      }
     }
   },
   "forge_sfx": {
-    "summary": "Bruitages et ambiances multicouches",
+    "summary": "Bruitages et ambiances multicouches · survol Doppler stéréo",
     "format": "WAV",
     "limits": "Synthèse locale. Import audio séparé.",
     "example": {
@@ -265,10 +406,29 @@
       "duration": 1,
       "endCutoff": 300,
       "stereo": true
+    },
+    "advanced": {
+      "usage": "passBy requires layers, stereo=true, loop=false. Downmix then Doppler, distance filtering and stereo travel. Signed speed (m/s), nearest distance (m), crossing fraction.",
+      "example": {
+        "stereo": true,
+        "duration": 4,
+        "layers": [
+          {
+            "wave": "sine",
+            "frequency": 335,
+            "decay": 0
+          }
+        ],
+        "passBy": {
+          "speed": 40,
+          "distance": 10,
+          "crossing": 0.5
+        }
+      }
     }
   },
   "forge_music": {
-    "summary": "Partition, tempo et synthèse stéréo",
+    "summary": "Partition, tempo et synthèse stéréo · harmonie et arpèges",
     "format": "WAV, MIDI en option",
     "limits": "Composition procédurale. Import audio séparé.",
     "example": {
@@ -297,6 +457,23 @@
       "duration": 2,
       "delay": 0.23,
       "feedback": 0.5
+    },
+    "advanced": {
+      "usage": "harmony instead of notes: MIDI tonic, one degree per 4/4 bar. Omit duration (max 24 s). Closest chord inversions, bass and arpeggio. MIDI exported by default.",
+      "example": {
+        "bpm": 96,
+        "harmony": {
+          "degrees": [
+            1,
+            6,
+            3,
+            7
+          ],
+          "mode": "dorian",
+          "tonic": 50,
+          "energy": 0.7
+        }
+      }
     }
   }
 }

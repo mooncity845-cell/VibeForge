@@ -622,7 +622,7 @@
   },
   {
     "name": "forge_3d",
-    "description": "Build Y-up GLB with PBR finishes, UVs and vertex colours. Use parts for custom objects, overriding preset. Metres, XYZ rotations in degrees, count copies offset by step. Local mesh triangles scaled by size. Lathe profile is bottom-up normalized y/radius. Budget 60000 triangles. Building floors need height >= 1.6 times floors.",
+    "description": "Build Y-up GLB with PBR finishes, UVs and vertex colours. Use parts for custom objects, overriding preset. Metres, XYZ rotations in degrees, count copies offset by step. Local mesh triangles scaled by size. Lathe profile is bottom-up normalized y/radius. Budget 60000 triangles. Building floors need height >= 1.6 times floors. modules reuse local parts. Each placement rotates around Y in degrees after uniform scaling, then translates (metres). Hinge pivots stay in world space. 512 parts after expansion.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -989,6 +989,61 @@
         },
         "export": {
           "type": "boolean"
+        },
+        "modules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "parts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/properties/parts/items"
+                },
+                "minItems": 1,
+                "maxItems": 64
+              },
+              "placements": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "position": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -5000,
+                        "maximum": 5000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "yaw": {
+                      "type": "number",
+                      "minimum": -360,
+                      "maximum": 360
+                    },
+                    "scale": {
+                      "type": "number",
+                      "minimum": 0.05,
+                      "maximum": 20
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": []
+                },
+                "minItems": 1,
+                "maxItems": 64
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "parts",
+              "placements"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 32
         }
       },
       "required": [],
@@ -997,7 +1052,7 @@
   },
   {
     "name": "forge_world",
-    "description": "Build deterministic GLB landscapes with six noise octaves, thermal erosion and slope/altitude colouring. Water is fraction of height, 0 disables it. Island defaults true.",
+    "description": "Build deterministic GLB landscapes with six noise octaves, thermal erosion and slope/altitude colouring. Water is fraction of height, 0 disables it. Island defaults true. corridors.levels and widths interpolate along the path. Supply one normalized elevation and/or one full width in metres per point.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1092,6 +1147,26 @@
                 "type": "number",
                 "minimum": 0,
                 "maximum": 1
+              },
+              "levels": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "minItems": 2,
+                "maxItems": 32
+              },
+              "widths": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": 0.1,
+                  "maximum": 500
+                },
+                "minItems": 2,
+                "maxItems": 32
               }
             },
             "required": [
@@ -1140,7 +1215,7 @@
   },
   {
     "name": "forge_2d",
-    "description": "Compose a ScreenGui using ordered elements, normalized XYWH within the screen, unique names, #RRGGBB colour and bar value from 0 to 1. Use insert_asset afterwards.",
+    "description": "Compose a ScreenGui using ordered elements, normalized XYWH within the screen, unique names, #RRGGBB colour and bar value from 0 to 1. Use insert_asset afterwards. layout packs elements into rows. margin/gap in reference pixels, span in columns. absolute=true keeps manual XYWH.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1300,14 +1375,18 @@
                 "type": "number",
                 "minimum": 0,
                 "maximum": 1
+              },
+              "absolute": {
+                "type": "boolean"
+              },
+              "span": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 12
               }
             },
             "required": [
-              "type",
-              "x",
-              "y",
-              "w",
-              "h"
+              "type"
             ]
           },
           "minItems": 1,
@@ -1336,6 +1415,28 @@
               "type": "string"
             }
           }
+        },
+        "layout": {
+          "type": "object",
+          "properties": {
+            "columns": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 12
+            },
+            "gap": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 128
+            },
+            "margin": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 480
+            }
+          },
+          "additionalProperties": false,
+          "required": []
         }
       },
       "required": [],
@@ -1344,7 +1445,7 @@
   },
   {
     "name": "forge_animation",
-    "description": "Author per-joint R6/R15 curves. Use Roblox part names such as RightUpperArm. Keys must be in ascending seconds within duration. Local rotations in degrees, positions in studs. Up to 50 distinct times including endpoints. Use insert_asset for a KeyframeSequence.",
+    "description": "Author per-joint R6/R15 curves. Use Roblox part names such as RightUpperArm. Keys must be in ascending seconds within duration. Local rotations in degrees, positions in studs. Up to 50 distinct times including endpoints. Use insert_asset for a KeyframeSequence. gait instead of tracks generates a looping R15 walk with contact markers. stride and lift in studs, arm swing and forward lean in degrees, duration is one full cycle.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1519,6 +1620,33 @@
               }
             }
           }
+        },
+        "gait": {
+          "type": "object",
+          "properties": {
+            "stride": {
+              "type": "number",
+              "minimum": 0.2,
+              "maximum": 2
+            },
+            "lift": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 0.85
+            },
+            "lean": {
+              "type": "number",
+              "minimum": -15,
+              "maximum": 35
+            },
+            "swing": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 75
+            }
+          },
+          "additionalProperties": false,
+          "required": []
         }
       },
       "required": [],
@@ -1527,7 +1655,7 @@
   },
   {
     "name": "forge_vfx",
-    "description": "Compose layered particle emitters at position XYZ in studs. Colour and size evolve over lifetime. Combined rate <=240/s. Use insert_asset for Studio.",
+    "description": "Compose layered particle emitters at position XYZ in studs. Colour and size evolve over lifetime. Combined rate <=240/s. Use insert_asset for Studio. plume instead of emitters creates three coordinated layers with RGB tint, velocity spread and wind acceleration in studs/s².",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1770,6 +1898,43 @@
           "type": "number",
           "minimum": 0.2,
           "maximum": 240
+        },
+        "plume": {
+          "type": "object",
+          "properties": {
+            "tint": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "wind": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -40,
+                "maximum": 40
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "density": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 1
+            },
+            "scale": {
+              "type": "number",
+              "minimum": 0.25,
+              "maximum": 2
+            }
+          },
+          "additionalProperties": false,
+          "required": []
         }
       },
       "required": [],
@@ -1778,7 +1943,7 @@
   },
   {
     "name": "forge_sfx",
-    "description": "Mix WAV oscillators and noise with layers, start and length in seconds. Duration, attack, release and echo delay in seconds. Voices must fit duration. Frequencies and low-pass cutoff in Hz. Manual Roblox import.",
+    "description": "Mix WAV oscillators and noise with layers, start and length in seconds. Duration, attack, release and echo delay in seconds. Voices must fit duration. Frequencies and low-pass cutoff in Hz. Manual Roblox import. passBy requires layers, stereo=true, loop=false. Downmix then Doppler, distance filtering and stereo travel. Signed speed (m/s), nearest distance (m), crossing fraction.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1996,6 +2161,28 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 100000
+        },
+        "passBy": {
+          "type": "object",
+          "properties": {
+            "speed": {
+              "type": "number",
+              "minimum": -120,
+              "maximum": 120
+            },
+            "distance": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "crossing": {
+              "type": "number",
+              "minimum": 0.05,
+              "maximum": 0.95
+            }
+          },
+          "additionalProperties": false,
+          "required": []
         }
       },
       "required": [],
@@ -2004,7 +2191,7 @@
   },
   {
     "name": "forge_music",
-    "description": "Compose polyphonic WAV with notes. MIDI pitch, start and length in beats at bpm. Duration, attack, release and echo delay in seconds. Voices must fit duration. Frequencies and low-pass cutoff in Hz. Manual Roblox import.",
+    "description": "Compose polyphonic WAV with notes. MIDI pitch, start and length in beats at bpm. Duration, attack, release and echo delay in seconds. Voices must fit duration. Frequencies and low-pass cutoff in Hz. Manual Roblox import. harmony instead of notes: MIDI tonic, one degree per 4/4 bar. Omit duration (max 24 s). Closest chord inversions, bass and arpeggio. MIDI exported by default.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2241,6 +2428,43 @@
         },
         "exportMidi": {
           "type": "boolean"
+        },
+        "harmony": {
+          "type": "object",
+          "properties": {
+            "tonic": {
+              "type": "integer",
+              "minimum": 36,
+              "maximum": 60
+            },
+            "degrees": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 7
+              },
+              "minItems": 1,
+              "maxItems": 8
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "major",
+                "minor",
+                "dorian"
+              ]
+            },
+            "energy": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "degrees"
+          ]
         }
       },
       "required": [],
@@ -2581,7 +2805,7 @@
   },
   {
     "name": "produce_scene",
-    "description": "Plan a local production. Set execute=true to generate all assets, or step=1..N for one stage with progress between calls. No upload or Studio insertion. city combines terrain, architecture, animation, rain and ambient sound. Read the plan before execution. For miami, show layout, access, signs, placement and all seven planned outputs to the user before execute=true. Use step for individual generation.",
+    "description": "Plan a local production. Set execute=true to generate all assets, or step=1..N for one stage with progress between calls. No upload or Studio insertion. city combines terrain, architecture, animation, rain and ambient sound. Read the plan before execution. For miami, show layout, access, signs, placement and all seven planned outputs to the user before execute=true. Use step for individual generation. signal: coastal rescue lighthouse, graded headland, radio panel, R15 walk, flare, helicopter flyby and music.",
     "inputSchema": {
       "type": "object",
       "required": [
@@ -2599,7 +2823,8 @@
             "rescue",
             "hud",
             "cinematic",
-            "city"
+            "city",
+            "signal"
           ]
         },
         "profile": {
