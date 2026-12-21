@@ -237,7 +237,31 @@ fn rounded(m: &mut Mesh, size: V, radius: f32, color: V) {
 }
 
 pub(super) fn compose(a: &Value) -> Result<(Vec<u8>, Value)> {
-    let parts = list(a, "parts", 256)?;
+    // A module is one local assembly, reused at any heading. Borrow its
+    // geometry descriptions so even a complex mesh isn't cloned per placement.
+    let mut parts = Vec::new();
+    if a.get("parts").is_some() {
+        for p in list(a, "parts", 256)? {
+            parts.push((p, [0.;3], 0., 1.));
+        }
+    }
+    if a.get("modules").is_some() {
+        for group in list(a, "modules", 32)? {
+            let local = list(group,"parts",64)?;
+            for at in list(group,"placements",64)? {
+                if !at.is_object() { return Err("Placement 3D invalide".into()); }
+                let origin = vector(at,"position",[0.;3],-5000.,5000.)?;
+                let yaw = n(at,"yaw",0.,-360.,360.)?;
+                let scale = n(at,"scale",1.,0.05,20.)?;
+                if parts.len()+local.len()>512 {
+                    return Err("512 pièces après placement des modules".into());
+                }
+                for p in local {
+                    parts.push((p, origin, yaw, scale));
+                }
+            }
+        }
+    }
     let mut scene = Scene::new();
     let hinges = if a.get("hinges").is_some() {
         list(a, "hinges", 16)?.as_slice()
@@ -249,7 +273,10 @@ pub(super) fn compose(a: &Value) -> Result<(Vec<u8>, Value)> {
     }
     let mut budget = 0;
     let mut bounds = vec![];
-    for p in parts {
+    for (p, origin, yaw, scale) in parts {
+        if !p.is_object() { return Err("Pièce 3D invalide".into()); }
+        let (sin, cos) = yaw.to_radians().sin_cos();
+        let transform = |[x,y,z]: V| [scale*(x*cos+z*sin),scale*y,scale*(z*cos-x*sin)];
         let owner = whole(p, "hinge", 0, 0, hinges.len())?;
         let pivot = if owner == 0 {
             [0.; 3]
@@ -264,7 +291,7 @@ pub(super) fn compose(a: &Value) -> Result<(Vec<u8>, Value)> {
         let pos = vector(p, "position", [0.; 3], -5000., 5000.)?;
         let rot = vector(p, "rotation", [0.; 3], -360., 360.)?;
         let size = vector(p, "size", [1.; 3], 0.005, 1000.)?;
-        let step = vector(p, "step", [0.; 3], -500., 500.)?;
+        let step = transform(vector(p, "step", [0.; 3], -500., 500.)?);
         let count = whole(p, "count", 1, 1, 64)?;
         let mut m = Mesh::default();
         let shape = s(p, "shape", "box");
@@ -523,8 +550,9 @@ pub(super) fn compose(a: &Value) -> Result<(Vec<u8>, Value)> {
             for t in m.p.chunks_exact(9) {
                 let v = |k: usize| {
                     let mut v = turn([t[k], t[k + 1], t[k + 2]], rot);
+                    v = transform(std::array::from_fn(|j| v[j] + pos[j]));
                     for j in 0..3 {
-                        v[j] += pos[j] - pivot[j] + step[j] * i as f32
+                        v[j] += origin[j] - pivot[j] + step[j] * i as f32
                     }
                     v
                 };
@@ -910,22 +938,41 @@ pub(super) fn terrain(a: &Value) -> Result<(Vec<u8>, Value)> {
             if path.len() < 2 {
                 return Err("Trajet trop court".into());
             }
+            let profile = |key: &str, min: f32, max: f32| -> Result<Option<Vec<f32>>> {
+                if cut.get(key).is_none() { return Ok(None); }
+                let values = list(cut,key,32)?;
+                if values.len()!=path.len() {return Err(format!("{key} : une valeur par point"));}
+                let mut out = vec![];
+                for value in values {
+                    let v = value.as_f64().ok_or("Profil numérique attendu")? as f32;
+                    if !(min..=max).contains(&v) {return Err(format!("{key} : valeurs de {min} à {max}"));}
+                    out.push(v);
+                }
+                Ok(Some(out))
+            };
+            let levels = profile("levels",0.,1.)?;
+            let widths = profile("widths",0.1,500.)?;
+            if (levels.is_some() || widths.is_some()) && path.windows(2).any(|p|p[0]==p[1]) {
+                return Err("Points successifs confondus sur le profil".into());
+            }
             let width = n(cut, "width", 4., 0.1, 500.)? * 0.5;
             let edge = n(cut, "feather", 3., 0.01, 250.)?;
             let level = n(cut, "level", (water - 0.045).max(0.), 0., 1.)?;
             for (i, y) in heights.iter_mut().enumerate() {
                 let x = (i % stride) as f32 * w / r as f32;
                 let z = (i / stride) as f32 * d / r as f32;
-                let dist = path
-                    .windows(2)
-                    .map(|p| {
+                let (dist,j,t) = path.windows(2).enumerate()
+                    .map(|(j,p)| {
                         let (a, b) = p[0];
                         let (dx, dz) = (p[1].0 - a, p[1].1 - b);
                         let u = (((x - a) * dx + (z - b) * dz) / (dx * dx + dz * dz).max(1e-8))
                             .clamp(0., 1.);
-                        (x - a - u * dx).hypot(z - b - u * dz)
+                        ((x - a - u * dx).hypot(z - b - u * dz),j,u)
                     })
-                    .fold(f32::INFINITY, f32::min);
+                    .min_by(|a,b|a.0.total_cmp(&b.0)).unwrap();
+                let interpolate = |v:&Vec<f32>| v[j]+(v[j+1]-v[j])*t;
+                let width = widths.as_ref().map_or(width, |v|interpolate(v)*0.5);
+                let level = levels.as_ref().map_or(level,interpolate);
                 let u = ((dist - width) / edge).clamp(0., 1.);
                 *y += (level - *y) * (1. - u * u * (3. - 2. * u));
             }

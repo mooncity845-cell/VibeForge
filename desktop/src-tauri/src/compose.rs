@@ -672,6 +672,7 @@ pub(super) fn audio(a: &Value, music: bool) -> Result<(Vec<u8>, Value)> {
             }
         }
     }
+    if !music {creative::pass_by(a,&mut left,&mut right,sr)?;}
     let delay = n(a, "delay", 0., 0., 1.)?;
     let feedback = n(a, "feedback", 0.32, 0., 0.85)?;
     let lag = (delay * sr as f32) as usize;

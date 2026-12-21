@@ -21,7 +21,7 @@ pub fn lookup(args: &Value) -> Result<Value> {
     let tools: Vec<Value> = serde_json::from_str(TOOLS).map_err(|e|e.to_string())?;
     let spec = tools.iter().find(|t|t["name"]==name).ok_or("Outil absent")?;
     if let Some(v)=args.get("input") {
-        engine::preflight(name.trim_start_matches("forge_"),v)?;
+        engine::validate_recipe(name.trim_start_matches("forge_"),v)?;
         entry["preflight"]=json!("Common unit ranges checked only. Full structural and budget checks run during generation.");
     }
     entry["parameters"] = spec["inputSchema"].clone();

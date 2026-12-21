@@ -274,6 +274,8 @@ impl Mesh {
         }
     }
 }
+#[path = "creative.rs"]
+mod creative;
 #[path = "geometry.rs"]
 mod geometry;
 #[path = "surfaces.rs"]
@@ -334,7 +336,7 @@ fn mesh(a: &Value, terrain: bool) -> Result<(Vec<u8>, Value)> {
     if terrain {
         return geometry::terrain(a);
     }
-    if a.get("parts").is_some() {
+    if a.get("parts").is_some() || a.get("modules").is_some() {
         return geometry::compose(a);
     }
     let preset = s(a, "preset", "building");
@@ -646,6 +648,10 @@ pub(crate) fn pack_wave(
     ))
 }
 // Shared by the agent preflight and the writer. Report all common unit errors together.
+pub fn validate_recipe(kind: &str, a: &Value) -> Result<()> {
+    let recipe = creative::expand(kind, a.clone())?;
+    preflight(kind, &recipe)
+}
 pub fn preflight(kind:&str, a:&Value) -> Result<()> {
     let mut errors=Vec::new();
     let mut field=|v:&Value, path:String, lo:f64, hi:f64, unit:&str, example:&str| {
@@ -683,6 +689,7 @@ pub fn generate(path: &str, kind: &str, a: Value) -> Result<Asset> {
     if serde_json::to_vec(&a).map_err(err)?.len() > 512000 {
         return Err("Requête trop grande".into());
     }
+    let a = creative::expand(kind, a)?;
     preflight(kind,&a)?;
     let name = clean_name(
         &a,
