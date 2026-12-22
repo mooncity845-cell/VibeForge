@@ -187,6 +187,7 @@ $("#app").innerHTML = `<header>
 <main><section id="agents" hidden><div id="empty"><div class="welcome"><div class="heroicon">${icon("Prompt", 25)}</div><h1></h1><p></p><div id="start"></div></div></div><div id="panes"></div></section><section id="other"></section></main>
 <footer><span id="count"></span><span class="space"></span><span id="hint"></span><button id="updates" data-section="updates" hidden></button><button class="version" data-section="updates" title="Mises à jour"></button></footer><dialog><div class="dialogtitle"><b></b>${btn("dismiss", "X", "Fermer")}</div><div id="dialogbody"></div></dialog><div id="toast" role="status"></div><div class="splash">${logo}VibeForge</div>`;
 
+$(".switch [data-page=qwen]").title="Installer et démarrer Qwen automatiquement · jusqu’à 1,14 Go au premier lancement";
 const modal = $("dialog");
 function notice(e) {
   if (modal.open) {
@@ -560,7 +561,7 @@ function home() {
       <button class="motion icon"></button>
     </section>
     <div class="line recentTitle tools"><h2>Projets récents</h2><span class="space"></span>
-      <button class="secondary" data-page="qwen">${icon("Sparkles", 16)} IA locale</button>
+      <button class="secondary" data-page="qwen" title="Installer et démarrer Qwen automatiquement · jusqu’à 1,14 Go au premier lancement">${icon("Sparkles", 16)} IA locale</button>
       <button class="secondary" data-do="create">${icon("Plus", 16)} Nouveau projet</button>
       <button class="secondary" data-do="open">${icon("FolderOpen", 16)} Ouvrir un dossier</button>
       ${btn("refresh", "RefreshCw", "Actualiser")}<button class="icon" data-do="view" id="view"></button></div>
@@ -626,7 +627,7 @@ function cards() {
     <div class="line"><button class="primary" data-recent="${featured}">Reprendre le projet ${icon("ArrowRight", 17)}</button>
     <button class="icon heroOptions" data-edit="${featured}" title="Personnaliser le projet" aria-label="Options de ${esc(basename(last))}">${icon("Ellipsis", 18)}</button></div>`
     : `<h1>Mon premier projet</h1><div class="line"><button class="primary" data-do="create">${icon("Plus", 17)} Créer mon premier projet</button><button class="secondary" data-do="open">${icon("FolderOpen", 16)} Ouvrir un dossier</button></div>`;
-  if (!last) $(".heroCopy").insertAdjacentHTML("beforeend", `<button style="margin-top:12px" class="secondary" data-page="qwen">${icon("Sparkles", 16)} IA locale</button>`);
+  if (!last) $(".heroCopy").insertAdjacentHTML("beforeend", `<button style="margin-top:12px" class="secondary" data-page="qwen" title="Installer et démarrer Qwen automatiquement · jusqu’à 1,14 Go au premier lancement">${icon("Sparkles", 16)} IA locale</button>`);
   $(".recentTitle").hidden = !last;
   $(".launchpad").classList.toggle("first", !last);
   $(".vista img")?.remove();

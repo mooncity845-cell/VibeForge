@@ -12,6 +12,10 @@ export function scriptOf(text, partial) {
   if (text.includes("```")) return matches.length === 1 && text.split("```").length === 3 ? matches[0][1].trim() : "";
   return /^(?:local\s|--|function\s|game[.:]|workspace[.:]|print\(|return\s)/.test(text.trim()) ? text.trim() : "";
 }
+export function progressText(step) {
+  const {label="Préparation de Qwen",done=0,total=0}=step||{};
+  return total>0 ? label+" · "+Math.min(100,Math.floor(done*100/total))+" %" : label;
+}
 const starters = [
   ["PanelsTopLeft", "Barre de vie", "Crée un HUD de vie minimaliste avec une barre animée en Luau."],
   ["Box", "Porte interactive", "Écris un script Luau pour ouvrir une porte avec un ProximityPrompt."],
@@ -32,12 +36,18 @@ export function openLocal({host, invoke, listen, project, status, icon, notice, 
   const items = thread.items;
   host.innerHTML = `<section class="qa">
     <div class="qbar line"><strong>IA locale</strong><span>Qwen 2.5 Coder · 1,5B</span><span class="space"></span>
+    <button class="qimport" hidden title="Choisir un fichier StudioMind-Luau.gguf de confiance">Ajouter StudioMind</button>
     <button class="qfree" hidden>Libérer la RAM</button><button class="qclear">${icon("Plus")} Nouvelle discussion</button></div>
     <div class="qlog"><div class="qwelcome">${mark}<h1>Que veux-tu créer dans Roblox ?</h1>
     <p>Qwen travaille sur ton PC. Tes messages restent sur cet appareil.</p>
     <div class="qideas">${starters.map(([i,title],n)=>`<button data-idea="${n}">${icon(i)} ${title}</button>`).join("")}</div></div>
     <div class="qthread" role="log"></div></div>
-    <div class="qbottom"><div class="qwarn" role="status" hidden></div>
+    <div class="qbottom">
+    <div class="qsetup" hidden>
+      <div><span role="status"></span><progress max="100" aria-label="Préparation de Qwen"></progress></div>
+      <button class="secondary qpause">Annuler</button>
+    </div>
+    <div class="qwarn" role="status" hidden></div>
     <form><div class="qline"><span class="qdots" aria-hidden="true"><i></i><i></i><i></i></span>
     <textarea rows="1" aria-label="Message pour Qwen" maxlength="1400" placeholder="Écrire à Qwen…" spellcheck="false"></textarea>
     <button class="primary qsend" aria-label="Envoyer">${icon("ArrowRight",19)}</button></div>
@@ -47,6 +57,8 @@ export function openLocal({host, invoke, listen, project, status, icon, notice, 
   const root=host.querySelector(".qa"), q=s=>root.querySelector(s);
   const input=q("textarea"), log=q(".qlog"), send=q(".qsend"), scene=q(".qscene");
   let job="", attached="", disposed=false, info={}, unsubscribe, stopping=false;
+  let preparing=false, failed=false, paused=false, checking=0, timer;
+  const panel=q(".qsetup"), meter=q(".qsetup progress");
   function warn(msg="") {
     q(".qwarn").textContent=String(msg);
     q(".qwarn").hidden=!msg;
@@ -54,7 +66,7 @@ export function openLocal({host, invoke, listen, project, status, icon, notice, 
   function resize(){
     input.style.height="auto";
     input.style.height=Math.min(110,input.scrollHeight)+"px";
-    send.disabled = stopping || (!job && (!input.value.trim() || !info.engine || !info.model));
+    send.disabled = stopping || (!job && (preparing || info.busy || !input.value.trim() || !info.engine || !info.model));
     thread.draft=input.value;
   }
   function controls(){
@@ -68,26 +80,72 @@ export function openLocal({host, invoke, listen, project, status, icon, notice, 
     scene.setAttribute("aria-pressed",String(!!attached || !!nativeAttach));
     scene.disabled=!!job;
     q(".qclear").disabled=!!job;
-    q(".qfree").hidden=!!job||!info.active;
+    const waiting=preparing||!!info.setup;
+    q(".qfree").hidden=waiting||!!job||!info.active;
+    q(".qimport").hidden=!!info.adapter||!info.model||!info.engine||waiting;
+    q(".qimport").disabled=!!job||!!info.busy;
+    panel.hidden=!waiting&&!failed;
+    const stage=info.setup||{label:info.engine&&info.model?"Démarrage de Qwen":"Installation de Qwen · jusqu’à 1,14 Go"};
+    q(".qsetup span").textContent=waiting ? paused ? "Arrêt en cours…" : progressText(stage) : "Préparation interrompue";
+    meter.hidden=!waiting;
+    if(stage.total>0)meter.value=Math.min(100,stage.done*100/stage.total);
+    else meter.removeAttribute("value");
+    q(".qpause").textContent=waiting?"Annuler":"Reprendre";
+    q(".qpause").disabled=!!job||(waiting&&paused);
     q(".qstate").textContent=(info.adapter?"StudioMind · ":"")+
-      (job ? "Génération…" : info.active ? "En mémoire" : info.engine && info.model ? "En veille" : "Configuration")+
+      (waiting ? "Préparation…" : job ? "Génération…" : info.active ? "En mémoire" : info.engine && info.model ? "En veille" : "Configuration")+
       (info.free!=null ? " · "+(info.free/1024).toFixed(1).replace(".",",")+" Go libres" : "");
-    root.classList.toggle("thinking",!!job);
+    root.classList.toggle("thinking",waiting||!!job);
     send.innerHTML=job ? '<span class="qstop"></span>' : icon("ArrowRight",19);
     send.setAttribute("aria-label",job?"Arrêter":"Envoyer");
     resize();
   }
   let nativeAttach=false;
-  async function check(){
-    const wasSetup=!info.model||!info.engine;
-    try {
-      info=await invoke("local_status");
-      if(disposed)return;
-      if(!info.model||!info.engine) warn("Lance Installer-Qwen.cmd dans le pack local, puis clique sur ↻.");
-      else if(wasSetup) warn();
-      controls();
-    } catch(e){warn(e)}
+  function schedule(){
+    clearTimeout(timer);
+    if(!disposed)timer=setTimeout(()=>{if(job||document.hidden)schedule();else void check()},preparing||info.setup?550:10000);
   }
+  async function check(){
+    const id=++checking;
+    try {
+      const current=await invoke("local_status");
+      if(disposed||id!==checking)return;
+      if(info.setup&&!current.setup&&!preparing&&!current.active)failed=true;
+      info=current;
+      if(!info.busy&&!preparing&&(!info.model||!info.engine))failed=true;
+      if(info.active&&!info.busy)failed=false;
+      controls();
+    }catch(e){if(!disposed)warn(e)}
+    finally{schedule()}
+  }
+  async function prepare(){
+    if(disposed||preparing||job)return;
+    failed=false;paused=false;preparing=true;warn();controls();schedule();
+    try {
+      if(!info.busy)await invoke("local_prepare");
+    }catch(e){
+      if(disposed)return;
+      failed=true;
+      warn(paused?"Tu peux reprendre quand tu veux.":e.message||e);
+    }finally{
+      preparing=false;
+      if(!disposed)await check();
+    }
+  }
+  q(".qpause").onclick=async()=>{
+    if(!preparing&&!info.setup){await prepare();return}
+    paused=true;controls();
+    await invoke("local_stop").catch(notice);
+  };
+  q(".qimport").onclick=async()=>{
+    try {
+      if(await invoke("local_adapter")){
+        if(disposed)return;
+        await check();
+        await prepare();
+      }
+    }catch(e){warn(e.message||e)}
+  };
   function draw(){
     q(".qwelcome").hidden=items.length>0;
     q(".qthread").innerHTML=items.map((m,i)=>{
@@ -132,7 +190,7 @@ export function openLocal({host, invoke, listen, project, status, icon, notice, 
   };
   q(".qclear").onclick=()=>{items.length=0;input.value="";attached="";nativeAttach=false;draw();controls();warn();void check();input.focus()};
   q(".qfree").onclick=async()=>{await invoke("local_stop").catch(notice);await check()};
-  q(".qrefresh").onclick=check;
+  q(".qrefresh").onclick=()=>void check();
   input.oninput=resize;
   input.onkeydown=e=>{
     if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!job&&!send.disabled)q("form").requestSubmit()}
@@ -155,7 +213,7 @@ export function openLocal({host, invoke, listen, project, status, icon, notice, 
     if(!prompt||send.disabled)return;
     const request=job=crypto.randomUUID(), s=status(), session=attached, useNative=nativeAttach;
     const [prev,last]=items.slice(-2);
-    input.value="";warn();controls();
+    input.value="";failed=false;warn();controls();
     q(".qwelcome").hidden=true;
     q(".qthread").insertAdjacentHTML("beforeend",`<div class="qmsg me"><pre>${esc(prompt)}</pre></div><div class="qmsg ai qstream"><strong>Qwen</strong><pre>Préparation…</pre></div>`);
     log.scrollTop=log.scrollHeight;
@@ -187,8 +245,15 @@ export function openLocal({host, invoke, listen, project, status, icon, notice, 
     }
   };
   input.value=thread.draft;
-  draw();controls();input.focus();void check();
-  const timer=setInterval(()=>{if(!document.hidden&&!job)void check()},10000);
+  draw();controls();input.focus();
+  void (async()=>{
+    try{
+      info=await invoke("local_status");
+      if(disposed)return;
+      if(info.active||info.busy){controls();schedule()}
+      else await prepare();
+    }catch(e){failed=true;warn(e.message||e);controls()}
+  })();
   return {update:()=>{if(!disposed){if(status().connected||!status().terminal?.tools)nativeAttach=false;controls()}},
-    close:()=>{disposed=true;clearInterval(timer);unsubscribe?.();if(job)void invoke("local_stop").catch(()=>{})}};
+    close:()=>{disposed=true;clearTimeout(timer);unsubscribe?.();if(job)void invoke("local_stop").catch(()=>{})}};
 }

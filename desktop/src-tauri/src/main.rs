@@ -265,7 +265,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            local_ai::local_chat, local_ai::local_stop, local_ai::local_status,
+            local_ai::local_prepare, local_ai::local_adapter, local_ai::local_chat, local_ai::local_stop, local_ai::local_status,
             check_updates,
             apply_update,
             workspace, project_brief, verify_engines,

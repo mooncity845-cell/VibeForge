@@ -1,4 +1,5 @@
 //! One on-demand llama.cpp instance. Only the fixed local model can be launched.
+mod install;
 use crate::engine::Result;
 use reqwest::{blocking::Client, redirect::Policy};
 use serde_json::{json, Value};
@@ -19,11 +20,15 @@ const BASE: &str = "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf";
 const HASH: &str = "cc324af070c2ecbfd324a30884d2f951a7ff756aba85cb811a6ec436933bb046";
 const IDLE: Duration = Duration::from_secs(75);
 const CANCEL: &str = "Réponse interrompue.";
-const SETUP: &str = "Lance Installer-Qwen.cmd puis actualise l’onglet IA locale.";
+const SETUP: &str = "Ouvre IA locale et clique sur Reprendre pour installer Qwen.";
 fn root() -> Result<PathBuf> {
     Ok(dirs::data_local_dir().ok_or("Profil introuvable")?.join("VibeForge2").join("models"))
 }
 fn binary() -> Option<PathBuf> {
+    if let Ok(dir)=root(){
+        let own=install::engine(&dir);
+        if own.is_file(){return Some(own)}
+    }
     let mut paths = Vec::new();
     if let Some(p) = dirs::data_local_dir() {
         paths.push(p.join("Microsoft/WinGet/Links"));
@@ -61,6 +66,7 @@ impl Drop for Server {
 pub struct LocalAi {
     server: Option<Server>,
     busy: bool,
+    setup: Value,
     serial: u64,
     checked: Option<(u64, std::time::SystemTime)>,
 }
@@ -90,7 +96,7 @@ pub fn local_status(state: tauri::State<State>) -> Result<Value> {
     let _ = s.current(i);
     Ok(json!({"model":path.join(BASE).is_file(),"engine":available,
         "adapter":s.server.as_ref().map(|v|v.adapter).unwrap_or_else(||path.join("StudioMind-Luau.gguf").is_file()),
-        "active":s.server.is_some(),"busy":s.busy,"free":free_mb()}))
+        "active":s.server.is_some(),"busy":s.busy,"setup":s.setup,"free":free_mb()}))
 }
 #[tauri::command]
 pub fn local_stop(state: tauri::State<State>) {
@@ -163,7 +169,7 @@ fn messages(prompt:&str, history:&str, answer:&str, scene:&str) -> Result<Vec<Va
     list.push(json!({"role":"user","content":content}));
     Ok(list)
 }
-fn run(state:&State, ticket:u64, messages:Vec<Value>, mut emit:impl FnMut(&str)) -> Result<Value> {
+fn connect(state:&State,ticket:u64) -> Result<(Client,String,String,String)> {
     start(state,ticket)?;
     let (url,key,alias) = {
         let s=state.lock().unwrap();
@@ -187,6 +193,10 @@ fn run(state:&State, ticket:u64, messages:Vec<Value>, mut emit:impl FnMut(&str))
         thread::sleep(Duration::from_millis(330));
     }
     state.lock().unwrap().current(ticket)?;
+    Ok((client,url,key,alias))
+}
+fn run(state:&State, ticket:u64, messages:Vec<Value>, mut emit:impl FnMut(&str)) -> Result<Value> {
+    let (client,url,key,alias)=connect(state,ticket)?;
     let res=client.post(format!("{url}/v1/chat/completions")).bearer_auth(&key)
         .json(&json!({"model":alias,"messages":messages,"stream":true,"max_tokens":700,"temperature":0.18,"top_p":0.92}))
         .send().map_err(|_|"Connexion locale interrompue.")?;
@@ -229,13 +239,17 @@ pub async fn local_chat(app: tauri::AppHandle, state: tauri::State<'_,State>, re
     let result=tauri::async_runtime::spawn_blocking(move ||run(&worker,ticket,list,|delta|{
         let _=app.emit("vf-qwen",json!({"request":request,"delta":delta}));
     })).await.map_err(|e|e.to_string()).and_then(|v|v);
+    finish(&service,ticket,result)
+}
+fn finish(service:&State,ticket:u64,result:Result<Value>) -> Result<Value> {
     {
         let mut s=service.lock().unwrap();
         s.busy=false;
+        s.setup=Value::Null;
         if s.serial!=ticket{return Err(CANCEL.into())}
         if result.is_err(){s.stop();return result}
     }
-    let weak=Arc::downgrade(&service);
+    let weak=Arc::downgrade(service);
     thread::spawn(move || {
         thread::sleep(IDLE);
         if let Some(state)=weak.upgrade(){
@@ -244,6 +258,72 @@ pub async fn local_chat(app: tauri::AppHandle, state: tauri::State<'_,State>, re
         }
     });
     result
+}
+
+#[tauri::command]
+pub async fn local_prepare(state:tauri::State<'_,State>) -> Result<Value> {
+    if env::args().nth(1).as_deref()==Some("--smoke"){return Ok(Value::Null)}
+    let service=state.inner().clone();
+    let ticket={
+        let mut s=service.lock().unwrap();
+        if s.busy{return Err("Préparation déjà en cours.".into())}
+        s.busy=true;
+        s.serial+=1;
+        s.setup=json!({"label":"Vérification de l’installation"});
+        s.serial
+    };
+    let worker=service.clone();
+    let result=tauri::async_runtime::spawn_blocking(move || -> Result<Value> {
+        let report=|label:&str,done:u64,total:u64|{
+            let mut s=worker.lock().unwrap();
+            if s.serial==ticket{s.setup=json!({"label":label,"done":done,"total":total})}
+        };
+        install::ensure(&worker,ticket,&report)?;
+        report("Démarrage de Qwen",0,0);
+        connect(&worker,ticket)?;
+        Ok(json!(true))
+    }).await.map_err(|e|e.to_string()).and_then(|v|v);
+    finish(&service,ticket,result)
+}
+
+#[tauri::command]
+pub async fn local_adapter(app:tauri::AppHandle,state:tauri::State<'_,State>) -> Result<bool> {
+    use tauri_plugin_dialog::{DialogExt,FilePath};
+    let service=state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<bool> {
+        let Some(FilePath::Path(path))=app.dialog().file().add_filter("StudioMind LoRA", &["gguf"]).blocking_pick_file() else {return Ok(false)};
+        let meta=path.symlink_metadata().map_err(|e|e.to_string())?;
+        if !meta.is_file() || meta.len()>64*1024*1024 || path.extension().and_then(|v|v.to_str())!=Some("gguf"){
+            return Err("Choisis un adaptateur GGUF de moins de 64 Mo.".into());
+        }
+        let mut bytes=Vec::new();
+        fs::File::open(&path).map_err(|e|e.to_string())?.take(64*1024*1024+1)
+            .read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+        if bytes.len() as u64 !=meta.len() || !adapter_header(&bytes){
+            return Err("Choisis le fichier StudioMind-Luau.gguf compatible avec Qwen2.5 Coder 1.5B.".into())
+        }
+        let dir=root()?;
+        fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
+        let output=dir.join("StudioMind-Luau.gguf");
+        let mut s=service.lock().unwrap();
+        if s.busy{return Err("Attends la fin de la préparation.".into())}
+        if output.exists(){return Err("Un adaptateur est déjà installé.".into())}
+        let temp=dir.join(uuid::Uuid::new_v4().simple().to_string());
+        fs::write(&temp,&bytes).map_err(|e|e.to_string())?;
+        fs::rename(&temp,&output).map_err(|e|e.to_string())?;
+        s.stop();
+        Ok(true)
+    }).await.map_err(|e|e.to_string())?
+}
+fn adapter_header(bytes:&[u8])->bool{
+    let header=&bytes[..bytes.len().min(4096)];
+    header.starts_with(b"GGUF\x03\0\0\0") && bytes.len()>4096 &&
+        ["adapter.type","lora","qwen2","StudioMind"].iter().all(|word|header.windows(word.len()).any(|w|w==word.as_bytes()))
+}
+#[test]
+fn rejects_fake_adapter(){
+    assert!(!adapter_header(b"GGUF"));
+    assert!(!adapter_header(&[0;8192]));
 }
 #[test]
 fn short_context() {
