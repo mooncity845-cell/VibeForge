@@ -716,7 +716,7 @@ fn confirmed(state: &Mutex<State>, name: &str, mut args: Value) -> Result<Value>
             }
             (st.id.clone(), st.studio.clone(), st.epoch, st.studio_all() && st.protocol>=5)
         };
-        if name=="sync_script" && args["session"]!=id {return Err("La scène a changé.".into())}
+        if (name=="sync_script" || (name=="create_script" && args.get("session").is_some())) && args["session"]!=id {return Err("La scène a changé.".into())}
         if matches!(name,"edit_selection"|"link_assets") {
             if !args.is_object() {return Err("Objet attendu".into())}
             if name=="link_assets" && args.get("targetId").is_some() && !direct {

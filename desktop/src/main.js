@@ -17,6 +17,9 @@ import "./orbit.css";
 import { sky } from "./constellation.js";
 import "./indigo.css";
 import "./home.css";
+import "./qwen.css";
+import { openLocal } from "./qwen.js";
+let localChat;
 import { batchView } from "./batch.js";
 import { sceneName, studioLabel, homeList, openedLabel } from "./home.js";
 import { Pause, Play } from "lucide";
@@ -115,6 +118,7 @@ const btn = (a, k, title) =>
   `<button data-do="${a}" class="icon" title="${title}" aria-label="${title}">${icon(k)}</button>`;
 const views = {
   agents: ["Prompt", "Agents"],
+  qwen: ["Sparkles", "IA locale"],
   assets: ["Library", "Créations"],
   versions: ["History", "Versions"],
   game: ["Gamepad2", "Roblox Studio"],
@@ -556,6 +560,7 @@ function home() {
       <button class="motion icon"></button>
     </section>
     <div class="line recentTitle tools"><h2>Projets récents</h2><span class="space"></span>
+      <button class="secondary" data-page="qwen">${icon("Sparkles", 16)} IA locale</button>
       <button class="secondary" data-do="create">${icon("Plus", 16)} Nouveau projet</button>
       <button class="secondary" data-do="open">${icon("FolderOpen", 16)} Ouvrir un dossier</button>
       ${btn("refresh", "RefreshCw", "Actualiser")}<button class="icon" data-do="view" id="view"></button></div>
@@ -621,6 +626,7 @@ function cards() {
     <div class="line"><button class="primary" data-recent="${featured}">Reprendre le projet ${icon("ArrowRight", 17)}</button>
     <button class="icon heroOptions" data-edit="${featured}" title="Personnaliser le projet" aria-label="Options de ${esc(basename(last))}">${icon("Ellipsis", 18)}</button></div>`
     : `<h1>Mon premier projet</h1><div class="line"><button class="primary" data-do="create">${icon("Plus", 17)} Créer mon premier projet</button><button class="secondary" data-do="open">${icon("FolderOpen", 16)} Ouvrir un dossier</button></div>`;
+  if (!last) $(".heroCopy").insertAdjacentHTML("beforeend", `<button style="margin-top:12px" class="secondary" data-page="qwen">${icon("Sparkles", 16)} IA locale</button>`);
   $(".recentTitle").hidden = !last;
   $(".launchpad").classList.toggle("first", !last);
   $(".vista img")?.remove();
@@ -1710,6 +1716,10 @@ async function go(next) {
     );
   maxId = "";
   if (page === "home") home();
+  else if (page === "qwen") {
+    localChat=openLocal({host:$("#other"),invoke,listen,project,status:()=>connected,icon,notice,compile});
+    dispose=()=>{localChat.close();localChat=null};
+  }
   else if (page === "setup") setup();
   else if (page === "versions") vault.page(project);
   else if (page === "connect") connect();
@@ -1839,6 +1849,7 @@ async function localAnalysis(job) {
   } catch {}
 }
 function updateStatus() {
+  localChat?.update();
   recordLink();
   localAnalysis(connected.analysis);
   showState();
@@ -2388,8 +2399,11 @@ async function boot() {
         mounted &&
         clis.length === 6 &&
         all(".checklist>div").length === 4 &&
-        all(".switch button").length === 3 &&
+        all(".switch button").length === 4 &&
+        !!$(".switch [data-page=qwen]") &&
         !!$(".switch [data-page=versions]");
+      await go("qwen");
+      const chatReady=!!$(".qa textarea") && !!$(".qa .qsend");
       await go("home");
       search();
       const enter = new KeyboardEvent("keydown", {
@@ -2399,7 +2413,7 @@ async function boot() {
       });
       $("#query").dispatchEvent(enter);
       await invoke("smoke_done", {
-        ready: ready && enter.defaultPrevented && !!$("#newProject"),
+        ready: ready && chatReady && enter.defaultPrevented && !!$("#newProject"),
       });
       return;
     }

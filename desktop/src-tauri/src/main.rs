@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod context;
+mod local_ai;
 mod cloud;
 mod engine;
 mod expertise;
@@ -133,6 +134,13 @@ async fn studio(
             bridge.local_output(&options["session"])
         } else if action == "review" {
             bridge.review(&project, options.get("checks").cloned())
+        } else if action=="local_draft" {
+            let code = options["source"].as_str().filter(|v| !v.trim().is_empty() && v.len()<=20000).ok_or("Brouillon invalide")?;
+            let kind = match options["kind"].as_str() {
+                Some("LocalScript")=>"LocalScript", Some("Script")=>"Script", _=>return Err("Type de script invalide".into())
+            };
+            let session = options["session"].as_str().filter(|v| !v.is_empty()).ok_or("Scène absente")?;
+            bridge.send("create_script",json!({"session":session,"kind":kind,"name":"Qwen - Brouillon","source":code}))
         } else if action=="quality_windows" {
             bridge.send("studio_native",serde_json::json!({"tool":"list_roblox_studios","arguments":{}}))
         } else if action=="quality_capture" {
@@ -240,6 +248,7 @@ fn main() {
     tauri::Builder::default()
         .manage(Arc::new(updates::Updater::default()))
         .manage(terminal::Sessions::default())
+        .manage(local_ai::State::default())
         .manage(Arc::new(sync::Bridge::default()))
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -256,6 +265,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            local_ai::local_chat, local_ai::local_stop, local_ai::local_status,
             check_updates,
             apply_update,
             workspace, project_brief, verify_engines,
@@ -294,6 +304,7 @@ fn main() {
         ])
         .on_window_event(|w, e| {
             if let tauri::WindowEvent::Destroyed = e {
+                w.state::<local_ai::State>().lock().unwrap().stop();
                 w.state::<terminal::Sessions>().close();
                 let _ = w.state::<SyncState>().toggle(false);
             }

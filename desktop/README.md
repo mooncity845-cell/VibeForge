@@ -231,3 +231,11 @@ Pour compiler après la fermeture de la fenêtre de développement, lance `npm r
 - `survey_scene` regroupe caméra, sélection, objets proches et surfaces mesurées sur une grille de 1, 9 ou 25 rayons. Un toit peut être le premier obstacle.
 - `create_parts` accepte une origine, une rotation autour de Y et une clé unique par modèle. Une nouvelle demande avec la même clé renvoie le modèle existant sans le modifier.
 - `apply_script` prend la session de `studio_status` et le chemin relatif du fichier Luau. VibeForge compile le fichier puis transmet la version vérifiée à Studio avec les contrôles de conflit de Live Sync. L’agent doit tester le comportement en jeu séparément.
+
+## IA locale avec Qwen
+
+L’onglet **IA locale** se trouve sur l’accueil et dans chaque projet. Il fonctionne sans terminal d’agent et sans compte cloud. Le premier message démarre une instance privée de llama.cpp sur la boucle locale avec une clé de session, trois threads CPU et un contexte de 2 048 jetons. Le moteur s’arrête après 75 secondes d’inactivité, à la fermeture ou sur demande. Prévoir au moins 1 650 Mio disponibles au lancement. Les discussions sont conservées en mémoire par projet, avec un seul échange précédent transmis au modèle.
+
+Pour la configuration manuelle sous Windows, installez llama.cpp avec `winget install -e --id ggml.llamacpp`. Placez le [GGUF Q4_K_M de Qwen2.5-Coder-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF) dans `%LOCALAPPDATA%\VibeForge2\models` sous le nom `qwen2.5-coder-1.5b-instruct-q4_k_m.gguf`. L’adaptateur facultatif compatible doit s’appeler `StudioMind-Luau.gguf`. Gardez les poids personnels en dehors du dépôt. Actualisez le statut après installation.
+
+Ouvrez votre place dans Roblox Studio comme d’habitude. Cliquez sur le nom de scène pour joindre un extrait des noms et types d’objets au prochain message. En mode MCP seul, le bouton joint la liste des fenêtres Studio. Le plugin Sync permet aussi d’insérer un bloc Luau complet via **Brouillon dans Studio**. Le bouton vérifie la syntaxe et demande un script désactivé dans la scène choisie selon les permissions existantes. Relisez le code et son emplacement avant toute activation. Le modèle ne pilote pas librement les outils.
